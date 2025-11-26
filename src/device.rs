@@ -4,7 +4,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use clap::Parser;
-use seccompiler::SeccompAction;
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
@@ -107,13 +106,8 @@ impl XenDevice {
             dev.name, vu_cfg.socket
         );
 
-        let gdev = Generic::new(
-            vu_cfg,
-            SeccompAction::Allow,
-            EventFd::new(EFD_NONBLOCK).unwrap(),
-            device_type,
-        )
-        .map_err(Error::VhostFrontendError)?;
+        let gdev = Generic::new(vu_cfg, EventFd::new(EFD_NONBLOCK).unwrap(), device_type)
+            .map_err(Error::VhostFrontendError)?;
 
         let mmio = XenMmio::new(&gdev, guest.clone(), addr, DEVICE_ARGS.foreign_mapping)?;
 

@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use vhost::vhost_user::message::{VhostUserProtocolFeatures, VHOST_USER_CONFIG_OFFSET};
 use vhost_user_frontend::{Generic, VirtioDevice};
-use vhost_user_frontend::{GuestMemoryMmap, GuestRegionMmap};
+use vhost_user_frontend::{GuestRegion, GuestRegionCollection};
 use virtio_bindings::virtio_config::{VIRTIO_F_ACCESS_PLATFORM, VIRTIO_F_VERSION_1};
 use virtio_bindings::virtio_mmio::{
     VIRTIO_MMIO_CONFIG_GENERATION, VIRTIO_MMIO_DEVICE_FEATURES, VIRTIO_MMIO_DEVICE_FEATURES_SEL,
@@ -21,12 +21,11 @@ use virtio_bindings::virtio_mmio::{
     VIRTIO_MMIO_STATUS, VIRTIO_MMIO_VENDOR_ID, VIRTIO_MMIO_VERSION,
 };
 use virtio_bindings::virtio_ring::{__virtio16, vring_avail, vring_used, vring_used_elem};
-use virtio_queue::{Descriptor, Queue, QueueT};
-use vm_memory::ByteValued;
+use virtio_queue::{desc::Descriptor, Queue, QueueT};
 use vm_memory::{
-    guest_memory::FileOffset, GuestAddress, GuestMemoryAtomic, GuestMemoryRegion, MmapRange,
-    MmapRegion, MmapXenFlags,
+    guest_memory::FileOffset, GuestAddress, GuestMemoryRegion, MmapRange, MmapRegion, MmapXenFlags,
 };
+use vm_memory::{ByteValued, GuestMemoryAtomic};
 
 use vmm_sys_util::eventfd::{EventFd, EFD_NONBLOCK};
 
@@ -82,7 +81,7 @@ pub struct XenMmio {
     queues_count: usize,
     queues: Vec<(usize, Queue, EventFd)>,
     vq: Vec<VirtQueue>,
-    regions: Vec<GuestRegionMmap>,
+    regions: Vec<GuestRegion>,
     foreign_mapping: bool,
     guest_size: usize,
     guest: Arc<XenGuest>,
@@ -294,7 +293,7 @@ impl XenMmio {
             .unwrap();
 
         let range = MmapRange::new(size, Some(FileOffset::new(file, 0)), addr, flags, data);
-        let region = GuestRegionMmap::new(MmapRegion::from_range(range).unwrap(), addr).unwrap();
+        let region = GuestRegion::new(MmapRegion::from_range(range).unwrap(), addr).unwrap();
 
         self.regions.push(region);
 
@@ -358,7 +357,7 @@ impl XenMmio {
         // Sort the already added regions by start address.
         self.sort_regions();
 
-        let mut regions: Vec<GuestRegionMmap> = self.regions.drain(..).collect();
+        let mut regions: Vec<GuestRegion> = self.regions.drain(..).collect();
         let mut offset = XEN_GRANT_ADDR_OFF;
 
         for region in &regions {
@@ -420,9 +419,9 @@ impl XenMmio {
         self.queues.drain(..);
     }
 
-    fn mem(&mut self) -> GuestMemoryAtomic<GuestMemoryMmap> {
+    fn mem(&mut self) -> GuestMemoryAtomic<GuestRegionCollection> {
         GuestMemoryAtomic::new(
-            GuestMemoryMmap::from_regions(self.regions.drain(..).collect()).unwrap(),
+            GuestRegionCollection::from_regions(self.regions.drain(..).collect()).unwrap(),
         )
     }
 

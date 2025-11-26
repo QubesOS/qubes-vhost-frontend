@@ -12,17 +12,16 @@ edition = "2018"
 [dependencies]
 clap = { version = ">=3.0",  features = ["derive"] }
 field-offset = "0.3.4"
-lazy_static = "1.4.0"
+lazy_static = "1.5.0"
 libc = ">=0.2.95"
 log = "0.4.14"
-seccompiler = "0.2.0"
-thiserror = "1.0"
-vhost = { version = "0.8", features = ["vhost-user-master", "vhost-kern", "vhost-user-slave", "xen"] }
-virtio-bindings = "0.2.1"
-vhost-user-frontend = { git = "https://github.com/vireshk/vhost", branch = "frontend/stable", features = ["xen"] }
-virtio-queue = "0.9"
-vm-memory = { version = "0.12", features = ["backend-mmap", "backend-atomic", "backend-bitmap", "xen"] }
-vmm-sys-util = "0.11"
-xen-ioctls = { git = "https://github.com/mathieupoirier/xen-sys" }
-xen-store = { git = "https://github.com/mathieupoirier/xen-sys" }
-xen-bindings = { git = "https://github.com/mathieupoirier/xen-sys" }
+thiserror = "2.0"
+vhost = { git = "https://github.com/QubesOS/vhost", branch = "xen-frontend", features = ["vhost-user-backend", "vhost-kern", "vhost-user-frontend", "xen"] }
+virtio-bindings = "0.2.6"
+vhost-user-frontend = { git = "https://github.com/QubesOS/vhost", branch = "xen-frontend", features = ["xen"] }
+virtio-queue = "0.18"
+vm-memory = { version = "0.18", features = ["backend-mmap", "backend-atomic", "backend-bitmap", "xen"] }
+vmm-sys-util = "^0.15"
+xen-ioctls = { git = "https://github.com/QubesOS/rust-vmm-xen", branch = "virtio-pvh" }
+xen-store = { git = "https://github.com/QubesOS/rust-vmm-xen", branch = "virtio-pvh" }
+xen-bindings = { git = "https://github.com/QubesOS/rust-vmm-xen", branch = "virtio-pvh" }
