@@ -8,44 +8,25 @@ use std::{io::Result as IoResult, sync::Arc};
 use vhost_user_frontend::{VirtioInterrupt, VirtioInterruptType};
 use vmm_sys_util::eventfd::EventFd;
 
-use super::device::XenDevice;
+use crate::xec::XenEventChannel;
 
 pub struct XenInterrupt {
-    dev: Arc<XenDevice>,
     // Single EventFd is enough for any number of queues as there is a single underlying interrupt
     // to guest anyway.
     call: EventFd,
 }
 
 impl XenInterrupt {
-    pub fn new(dev: Arc<XenDevice>) -> Arc<Self> {
+    pub fn new(chan: &mut XenEventChannel, port: u32) -> Arc<Self> {
         let call = EventFd::new(0).unwrap();
 
         let xen_int = Arc::new(XenInterrupt {
-            dev,
             call: call.try_clone().unwrap(),
         });
 
-        xen_int
-            .dev
-            .guest
-            .xdm
-            .lock()
-            .unwrap()
-            .set_irqfd(call, xen_int.dev.irq as u32, true)
-            .unwrap();
+        chan.assign_eventfd(port, &call).unwrap();
 
         xen_int
-    }
-
-    pub fn exit(&self) {
-        self.dev
-            .guest
-            .xdm
-            .lock()
-            .unwrap()
-            .set_irqfd(self.call.try_clone().unwrap(), self.dev.irq as u32, false)
-            .unwrap();
     }
 }
 

@@ -300,8 +300,9 @@ impl XenMmio {
             .open(path)
             .unwrap();
 
-        let range = MmapRange::new(size, Some(FileOffset::new(file, 0)), addr, flags, data);
-        let region = GuestRegion::new(MmapRegion::from_range(range).unwrap(), addr).unwrap();
+        let range = MmapRange::new(size, Some(FileOffset::new(file, 0)), addr, flags, data); // does nothing
+        let mapping = MmapRegion::from_range(range).unwrap(); // does ioctl_gntdev_map_grant_ref if !contains(NO_ADVANCE_MAP)
+        let region = GuestRegion::new(mapping, addr).unwrap(); // does nothing
 
         self.regions.push(region);
 
@@ -439,11 +440,14 @@ impl XenMmio {
             self.map_grant_remaining_regions(domid)?;
         }
 
-        dev.gdev
+        let res = dev
+            .gdev
             .lock()
             .unwrap()
             .activate(self.mem(), dev.interrupt(), self.queues.drain(..).collect())
-            .map_err(Error::VhostFrontendActivateError)
+            .map_err(Error::VhostFrontendActivateError);
+
+        res
     }
 
     pub fn io_event(&mut self, ioreq: &mut ioreq, dev: &XenDevice) -> Result<()> {
@@ -464,25 +468,6 @@ impl XenMmio {
                 IOREQ_WRITE => self.io_write(ioreq, dev, offset),
                 _ => Err(Error::InvalidMmioDir(ioreq.dir())),
             }
-        }
-    }
-}
-
-impl Drop for XenMmio {
-    fn drop(&mut self) {
-        let xfm = self.guest.xfm.lock().unwrap();
-        let ioreq = xfm.ioreq(0).unwrap();
-        let xec = self.guest.xec.lock().unwrap();
-
-        for (index, vq) in self.vq.iter().enumerate() {
-            let kick = vq.kick.try_clone().unwrap();
-
-            self.guest
-                .xdm
-                .lock()
-                .unwrap()
-                .set_ioeventfd(&kick, ioreq, xec.ports(), self.addr, index as u32, false)
-                .unwrap();
         }
     }
 }

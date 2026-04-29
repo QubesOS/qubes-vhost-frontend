@@ -28,9 +28,11 @@ impl GuestDevices {
         self.0.push(dev);
     }
 
-    fn remove(&mut self, dev_id: u32) -> Arc<XenDevice> {
+    fn remove(&mut self, dev_id: u32) -> Option<Arc<XenDevice>> {
         self.0
-            .remove(self.0.iter().position(|dev| dev.dev_id == dev_id).unwrap())
+            .iter()
+            .position(|dev| dev.dev_id == dev_id)
+            .map(|pos| self.0.remove(pos))
     }
 
     fn io_event(&self, ioreq: &mut ioreq) -> Result<()> {
@@ -99,10 +101,10 @@ impl XenGuest {
     }
 
     pub fn remove_device(&self, dev_id: u32) {
-        let dev = self.devices.lock().unwrap().remove(dev_id);
-
-        println!("Removed device {} / {}", self.fe_domid, dev_id);
-        dev.exit();
+        if let Some(dev) = self.devices.lock().unwrap().remove(dev_id) {
+            println!("Removed device {} / {}", self.fe_domid, dev_id);
+            dev.exit();
+        }
     }
 
     fn io_event(&self) -> Result<()> {

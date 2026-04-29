@@ -44,7 +44,10 @@ impl FrontendGuests {
     }
 
     fn remove_device(&mut self, fe_domid: u16, dev_id: u32) {
-        let guest = self.find_guest(fe_domid).unwrap();
+        let guest = match self.find_guest(fe_domid) {
+            Some(guest) => guest,
+            None => return,
+        };
         guest.remove_device(dev_id);
 
         if guest.is_empty() {

@@ -12,11 +12,16 @@ use std::{
 use lazy_static::lazy_static;
 use vhost_user_frontend::{Generic, VhostUserConfig, VirtioDevice, VirtioDeviceType};
 use vmm_sys_util::eventfd::{EventFd, EFD_NONBLOCK};
-use xen_bindings::bindings::ioreq;
+use xen_bindings::bindings::{
+    ioreq, xenbus_state_XenbusStateClosed, xenbus_state_XenbusStateConnected,
+    xenbus_state_XenbusStateInitWait, xenbus_state_XenbusStateInitialised,
+};
+
+use crate::xec::XenEventChannel;
 
 use super::{
     guest::XenGuest, interrupt::XenInterrupt, mmio::XenMmio, supported_devices::SUPPORTED_DEVICES,
-    Error, Result, XsHandle, BACKEND_PATH,
+    Error, Result, XsHandle,
 };
 
 pub const VIRTIO_MMIO_IO_SIZE: u64 = 0x200;
@@ -72,20 +77,33 @@ pub struct XenDevice {
     pub xsh: XsHandle,
     pub dev_id: u32,
     pub addr: u64,
-    pub irq: u8,
     pub guest: Arc<XenGuest>,
     interrupt: Mutex<Option<Arc<XenInterrupt>>>,
+    xec: XenEventChannel,
+    be: String,
 }
 
 impl XenDevice {
     pub fn new(dev_id: u32, guest: Arc<XenGuest>) -> Result<Arc<Self>> {
         let mut xsh = XsHandle::new()?;
-        let be = xsh.connect_dom(dev_id, guest.fe_domid)?;
+        let (be, fe) = xsh.connect_dom(dev_id, guest.fe_domid)?;
 
-        let dev_dir = format!("{}/{}/{}", BACKEND_PATH, guest.fe_domid, dev_id);
-        let compatible = xsh.read_str(&dev_dir, "type")?;
-        let addr = xsh.read_int(&be, "base")? as u64;
-        let irq = xsh.read_int(&be, "irq")? as u8;
+        let compatible = xsh.read_str(&be, "type")?;
+        let addr = xsh.read_int64(&be, "base")?;
+
+        // Ask the guest to set up its resources
+        xsh.write_int(&be, "state", xenbus_state_XenbusStateInitWait)?;
+
+        // Wait for the guest to finish setting them up
+        let state = xsh.wait_state(&fe, 1 << xenbus_state_XenbusStateInitialised)?;
+        if state != xenbus_state_XenbusStateInitialised {
+            return Err(Error::XBInvalidState);
+        }
+
+        let evtchn = xsh.read_int(&fe, "event-channel")? as u32;
+
+        let mut xec = XenEventChannel::new()?;
+        let local_evtch = xec.just_bind(guest.fe_domid, evtchn)?;
 
         let mut devices = DEVICES.lock().unwrap();
         let dev = devices
@@ -111,24 +129,23 @@ impl XenDevice {
 
         let mmio = XenMmio::new(&gdev, guest.clone(), addr, DEVICE_ARGS.foreign_mapping)?;
 
+        let interrupt = XenInterrupt::new(&mut xec, local_evtch);
+
         let dev = Arc::new(Self {
             gdev: Mutex::new(gdev),
             mmio: Mutex::new(mmio),
             xsh,
             dev_id,
             addr,
-            irq,
             guest,
-            interrupt: Mutex::new(None),
+            interrupt: Mutex::new(Some(interrupt)),
+            xec,
+            be,
         });
-
-        *dev.interrupt.lock().unwrap() = Some(XenInterrupt::new(dev.clone()));
         Ok(dev)
     }
 
     pub fn interrupt(&self) -> Arc<XenInterrupt> {
-        // We use interrupt.take() here to drop the reference to Arc<XenInterrupt>, as the same
-        // isn't required anymore.
         self.interrupt.lock().unwrap().as_ref().unwrap().clone()
     }
 
@@ -137,7 +154,10 @@ impl XenDevice {
             .xdm
             .lock()
             .unwrap()
-            .map_io_range_to_ioreq_server(self.addr, VIRTIO_MMIO_IO_SIZE)
+            .map_io_range_to_ioreq_server(self.addr, VIRTIO_MMIO_IO_SIZE)?;
+        self.xsh
+            .write_int(&self.be, "state", xenbus_state_XenbusStateConnected)?;
+        Ok(())
     }
 
     pub fn destroy_ioreq(&self) -> Result<()> {
@@ -145,7 +165,10 @@ impl XenDevice {
             .xdm
             .lock()
             .unwrap()
-            .ummap_io_range_from_ioreq_server(self.addr, VIRTIO_MMIO_IO_SIZE)
+            .ummap_io_range_from_ioreq_server(self.addr, VIRTIO_MMIO_IO_SIZE)?;
+        self.xsh
+            .write_int(&self.be, "state", xenbus_state_XenbusStateClosed)?;
+        Ok(())
     }
 
     pub fn io_event(&self, ioreq: &mut ioreq) -> Result<()> {
@@ -153,10 +176,6 @@ impl XenDevice {
     }
 
     pub fn exit(&self) {
-        if let Some(interrupt) = self.interrupt.lock().unwrap().take() {
-            interrupt.exit();
-        }
-
         self.gdev.lock().unwrap().reset();
         self.gdev.lock().unwrap().shutdown();
 

@@ -20,7 +20,7 @@ use std::{io, num::ParseIntError, str, thread::Builder};
 use frontend::XenFrontend;
 use xs::XsHandle;
 
-pub const BACKEND_PATH: &str = "backend/virtio";
+pub const BACKEND_PATH: &str = "backend/virtio-mmio";
 
 /// Result for xen-vhost-frontend operations
 pub type Result<T> = std::result::Result<T, Error>;

@@ -5,12 +5,16 @@
 
 use std::str;
 
-use xen_bindings::bindings::{xs_watch_type, xs_watch_type_XS_WATCH_PATH};
+use xen_bindings::bindings::{
+    xenbus_state_XenbusStateConnected, xenbus_state_XenbusStateInitialised, xs_watch_type,
+    xs_watch_type_XS_WATCH_PATH,
+};
 use xen_store::XenStoreHandle;
 
 use super::{epoll::XenEpoll, Error, Result, BACKEND_PATH};
 
 use xen_bindings::bindings::{
+    xenbus_state_XenbusStateClosed, xenbus_state_XenbusStateClosing,
     xenbus_state_XenbusStateInitWait, xenbus_state_XenbusStateInitialising,
     xenbus_state_XenbusStateUnknown,
 };
@@ -59,7 +63,17 @@ impl XsHandle {
         .map_err(Error::ParseFailure)
     }
 
-    fn write_int(&self, base: &str, node: &str, val: u32) -> Result<()> {
+    pub fn read_int64(&self, base: &str, node: &str) -> Result<u64> {
+        let res = self.read_str(base, node)?;
+
+        match res.strip_prefix("0x") {
+            Some(x) => u64::from_str_radix(x, 16),
+            None => res.parse::<u64>(),
+        }
+        .map_err(Error::ParseFailure)
+    }
+
+    pub fn write_int(&self, base: &str, node: &str, val: u32) -> Result<()> {
         let val_str = format!("{}", val);
 
         self.write_str(base, node, &val_str)
@@ -69,8 +83,11 @@ impl XsHandle {
         self.handle.fileno().map_err(Error::XenIoctlError)
     }
 
-    fn wait_state(&self, base: &str, state: u32) -> Result<u32> {
-        let state = state | 1 << xenbus_state_XenbusStateUnknown;
+    pub fn wait_state(&self, base: &str, state: u32) -> Result<u32> {
+        let state = state
+            | 1 << xenbus_state_XenbusStateUnknown
+            | 1 << xenbus_state_XenbusStateClosing
+            | 1 << xenbus_state_XenbusStateClosed;
         let epoll = XenEpoll::new(vec![self.fileno()?])?;
 
         loop {
@@ -102,30 +119,19 @@ impl XsHandle {
         self.read_watch(xs_watch_type_XS_WATCH_PATH)
     }
 
-    pub fn connect_dom(&mut self, dev_id: u32, fe_domid: u16) -> Result<String> {
+    pub fn connect_dom(&mut self, dev_id: u32, fe_domid: u16) -> Result<(String, String)> {
         let be = format!("{}/{}/{}", BACKEND_PATH, fe_domid, dev_id);
 
         let state = self.read_int(&be, "state")?;
         if state != xenbus_state_XenbusStateInitialising {
             return Err(Error::XBInvalidState);
         }
-        self.write_int(&be, "state", xenbus_state_XenbusStateInitWait)?;
 
         let fe = self.read_str(&be, "frontend")?;
-        let state = self.read_int(&fe, "state")?;
-        if state != xenbus_state_XenbusStateInitialising {
-            return Err(Error::XBInvalidState);
-        }
-
         self.create_watch(be.clone(), be.clone())?;
-        self.create_watch(fe.clone(), fe)?;
+        self.create_watch(fe.clone(), fe.clone())?;
 
-        let state = self.wait_state(&be, 1 << xenbus_state_XenbusStateInitWait)?;
-        if state != xenbus_state_XenbusStateInitWait {
-            return Err(Error::XBInvalidState);
-        }
-
-        Ok(be)
+        Ok((be, fe))
     }
 
     pub fn wait_for_device(&mut self) -> Result<(u16, u32, bool)> {

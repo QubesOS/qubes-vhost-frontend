@@ -3,7 +3,10 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
+use std::os::fd::AsRawFd;
+
 use super::{xfm::XenForeignMemory, Error, Result};
+use vmm_sys_util::eventfd::EventFd;
 use xen_ioctls::XenEventChannelHandle;
 
 pub struct XenEventChannel {
@@ -23,6 +26,15 @@ impl XenEventChannel {
 
     pub fn ports(&self) -> &[u32] {
         &self.ports
+    }
+
+    pub fn just_bind(&mut self, domid: u16, remote_port: u32) -> Result<u32> {
+        let x = self
+            .channel
+            .bind_interdomain(domid as u32, remote_port)
+            .map_err(Error::XenIoctlError)?;
+        self.ports.push(x);
+        Ok(x)
     }
 
     pub fn bind(&mut self, xfm: &XenForeignMemory, domid: u16, vcpus: u32) -> Result<()> {
@@ -63,6 +75,12 @@ impl XenEventChannel {
     pub fn notify(&self, port: u32) -> Result<()> {
         self.channel.notify(port).map_err(Error::XenIoctlError)?;
         Ok(())
+    }
+
+    pub fn assign_eventfd(&mut self, port: u32, fd: &EventFd) -> Result<()> {
+        self.channel
+            .assign_eventfd(port, fd.as_raw_fd())
+            .map_err(Error::XenIoctlError)
     }
 }
 
