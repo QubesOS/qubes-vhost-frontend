@@ -9,5 +9,5 @@ use lazy_static::lazy_static;
 
 lazy_static! {
     pub static ref SUPPORTED_DEVICES: Vec<(&'static str, u32)> =
-        vec![("i2c", 22), ("fs", 26), ("gpio", 29)];
+        vec![("console", 3), ("rng", 4), ("gpu", 16), ("input", 18), ("fs", 26), ("i2c", 34), ("gpio", 41)];
 }
