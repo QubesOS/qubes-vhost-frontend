@@ -28,10 +28,9 @@ impl FrontendGuests {
         Ok(guest)
     }
 
-    fn remove_guest(&mut self, fe_domid: u16) {
-        self.0
-            .remove(self.0.iter().position(|g| g.fe_domid == fe_domid).unwrap())
-            .exit()
+    fn remove_empty_guest(&mut self, fe_domid: u16) -> Option<Arc<XenGuest>> {
+        let pos = self.0.iter().position(|g| g.fe_domid == fe_domid && g.is_empty())?;
+        Some(self.0.remove(pos))
     }
 
     fn add_device(&mut self, fe_domid: u16, dev_id: u32) -> Result<Arc<XenDevice>> {
@@ -41,18 +40,6 @@ impl FrontendGuests {
         };
 
         guest.add_device(dev_id)
-    }
-
-    fn remove_device(&mut self, fe_domid: u16, dev_id: u32) {
-        let guest = match self.find_guest(fe_domid) {
-            Some(guest) => guest,
-            None => return,
-        };
-        guest.remove_device(dev_id);
-
-        if guest.is_empty() {
-            self.remove_guest(fe_domid);
-        }
     }
 }
 
@@ -83,7 +70,23 @@ impl XenFrontend {
     }
 
     pub fn remove_device(&self, fe_domid: u16, dev_id: u32) {
-        self.guests.lock().unwrap().remove_device(fe_domid, dev_id);
+        let guest = {
+            let guests = self.guests.lock().unwrap();
+            guests.find_guest(fe_domid)
+        };
+
+        let Some(guest) = guest else { return };
+
+        guest.remove_device(dev_id);
+
+        let removed = {
+            let mut guests = self.guests.lock().unwrap();
+            guests.remove_empty_guest(fe_domid)
+        };
+
+        if let Some(guest) = removed {
+            guest.exit();
+        }
     }
 
     pub fn push(&self, handle: JoinHandle<()>) {

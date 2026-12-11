@@ -6,15 +6,19 @@
 use clap::Parser;
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
 };
 
 use lazy_static::lazy_static;
 use vhost_user_frontend::{Generic, VhostUserConfig, VirtioDevice, VirtioDeviceType};
 use vmm_sys_util::eventfd::{EventFd, EFD_NONBLOCK};
 use xen_bindings::bindings::{
-    ioreq, xenbus_state_XenbusStateClosed, xenbus_state_XenbusStateConnected,
-    xenbus_state_XenbusStateInitWait, xenbus_state_XenbusStateInitialised,
+    ioreq, xenbus_state_XenbusStateClosed, xenbus_state_XenbusStateClosing,
+    xenbus_state_XenbusStateConnected, xenbus_state_XenbusStateInitWait,
+    xenbus_state_XenbusStateInitialised, xenbus_state_XenbusStateInitialising,
 };
 
 use crate::xec::XenEventChannel;
@@ -78,9 +82,12 @@ pub struct XenDevice {
     pub dev_id: u32,
     pub addr: u64,
     pub guest: Arc<XenGuest>,
+    pub dead_evt: EventFd,
     interrupt: Mutex<Option<Arc<XenInterrupt>>>,
     xec: XenEventChannel,
     be: String,
+    fe: String,
+    exited: AtomicBool,
 }
 
 impl XenDevice {
@@ -94,6 +101,27 @@ impl XenDevice {
         // Ask the guest to set up its resources
         xsh.write_int(&be, "state", xenbus_state_XenbusStateInitWait)?;
 
+        match Self::setup(xsh, be.clone(), fe, guest, dev_id, compatible, addr) {
+            Ok(dev) => Ok(dev),
+            Err(e) => {
+                if let Ok(xsh) = XsHandle::new() {
+                    xsh.write_int(&be, "state", xenbus_state_XenbusStateClosed)
+                        .ok();
+                }
+                Err(e)
+            }
+        }
+    }
+
+    fn setup(
+        xsh: XsHandle,
+        be: String,
+        fe: String,
+        guest: Arc<XenGuest>,
+        dev_id: u32,
+        compatible: String,
+        addr: u64,
+    ) -> Result<Arc<Self>> {
         // Wait for the guest to finish setting them up
         let state = xsh.wait_state(&fe, 1 << xenbus_state_XenbusStateInitialised)?;
         if state != xenbus_state_XenbusStateInitialised {
@@ -124,7 +152,8 @@ impl XenDevice {
             dev.name, vu_cfg.socket
         );
 
-        let gdev = Generic::new(vu_cfg, EventFd::new(EFD_NONBLOCK).unwrap(), device_type)
+        let dead_evt = EventFd::new(EFD_NONBLOCK).unwrap();
+        let gdev = Generic::new(vu_cfg, dead_evt.try_clone().unwrap(), device_type)
             .map_err(Error::VhostFrontendError)?;
 
         let mmio = XenMmio::new(&gdev, guest.clone(), addr, DEVICE_ARGS.foreign_mapping)?;
@@ -138,9 +167,12 @@ impl XenDevice {
             dev_id,
             addr,
             guest,
+            dead_evt,
             interrupt: Mutex::new(Some(interrupt)),
             xec,
             be,
+            fe,
+            exited: AtomicBool::new(false),
         });
         Ok(dev)
     }
@@ -176,6 +208,28 @@ impl XenDevice {
     }
 
     pub fn exit(&self) {
+        self.teardown(true);
+    }
+
+    pub fn exit_fast(&self) {
+        self.teardown(false);
+    }
+
+    fn teardown(&self, wait_for_guest: bool) {
+        if self.exited.swap(true, Ordering::SeqCst) {
+            return;
+        }
+
+        if wait_for_guest {
+            // The guest must release the device before we tear down its resources.
+            self.xsh
+                .write_int(&self.be, "state", xenbus_state_XenbusStateClosing)
+                .ok();
+            self.xsh
+                .wait_state(&self.fe, 1 << xenbus_state_XenbusStateInitialising)
+                .ok();
+        }
+
         self.gdev.lock().unwrap().reset();
         self.gdev.lock().unwrap().shutdown();
 

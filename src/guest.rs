@@ -17,7 +17,7 @@ use xen_bindings::bindings::{
 
 use super::{
     device::XenDevice, epoll::XenEpoll, xdm::XenDeviceModel, xec::XenEventChannel,
-    xfm::XenForeignMemory, Result,
+    xfm::XenForeignMemory, Error, Result,
 };
 
 #[derive(Default)]
@@ -35,15 +35,18 @@ impl GuestDevices {
             .map(|pos| self.0.remove(pos))
     }
 
-    fn io_event(&self, ioreq: &mut ioreq) -> Result<()> {
-        for dev in &self.0 {
-            if ioreq.addr >= dev.addr && ioreq.addr < dev.addr + 0x200 {
-                dev.io_event(ioreq)?;
-                return Ok(());
-            }
-        }
+    fn find(&self, addr: u64) -> Option<Arc<XenDevice>> {
+        self.0
+            .iter()
+            .find(|dev| addr >= dev.addr && addr < dev.addr + 0x200)
+            .cloned()
+    }
 
-        Ok(())
+    fn find_by_fd(&self, fd: i32) -> Option<Arc<XenDevice>> {
+        self.0
+            .iter()
+            .find(|dev| dev.dead_evt.as_raw_fd() == fd)
+            .cloned()
     }
 
     fn is_empty(&self) -> bool {
@@ -59,6 +62,7 @@ pub struct XenGuest {
     devices: Mutex<GuestDevices>,
     handle: Mutex<Option<JoinHandle<()>>>,
     exit: EventFd,
+    epoll: Arc<XenEpoll>,
 }
 
 // SAFETY: Safe as the fields are protected with Mutex.
@@ -78,6 +82,9 @@ impl XenGuest {
         let mut xec = XenEventChannel::new()?;
         xec.bind(&xfm, fe_domid, xdm.vcpus())?;
 
+        let exit = EventFd::new(EFD_NONBLOCK).unwrap();
+        let epoll = Arc::new(XenEpoll::new(vec![exit.as_raw_fd(), xec.fd()? as i32])?);
+
         let guest = Arc::new(Self {
             xdm: Mutex::new(xdm),
             xec: Mutex::new(xec),
@@ -85,7 +92,8 @@ impl XenGuest {
             fe_domid,
             devices: Mutex::new(GuestDevices::default()),
             handle: Mutex::new(None),
-            exit: EventFd::new(EFD_NONBLOCK).unwrap(),
+            exit,
+            epoll,
         });
 
         guest.clone().setup_events()?;
@@ -94,6 +102,7 @@ impl XenGuest {
 
     pub fn add_device(self: Arc<Self>, dev_id: u32) -> Result<Arc<XenDevice>> {
         let dev = XenDevice::new(dev_id, self.clone())?;
+        self.epoll.add(dev.dead_evt.as_raw_fd())?;
         self.devices.lock().unwrap().push(dev.clone());
 
         println!("Created device {} / {}", self.fe_domid, dev_id);
@@ -101,9 +110,26 @@ impl XenGuest {
     }
 
     pub fn remove_device(&self, dev_id: u32) {
-        if let Some(dev) = self.devices.lock().unwrap().remove(dev_id) {
+        let dev = self.devices.lock().unwrap().remove(dev_id);
+
+        if let Some(dev) = dev {
             println!("Removed device {} / {}", self.fe_domid, dev_id);
             dev.exit();
+        }
+    }
+
+    fn device_dead(&self, fd: i32) {
+        let dev = self
+            .devices
+            .lock()
+            .unwrap()
+            .find_by_fd(fd)
+            .filter(|dev| dev.dead_evt.read().is_ok());
+
+        if let Some(dev) = dev {
+            self.devices.lock().unwrap().remove(dev.dev_id);
+            println!("Device {} / {} is gone", self.fe_domid, dev.dev_id);
+            dev.exit_fast();
         }
     }
 
@@ -126,7 +152,26 @@ impl XenGuest {
 
         match ioreq.type_ as u32 {
             IOREQ_TYPE_COPY => {
-                self.devices.lock().unwrap().io_event(ioreq)?;
+                let dev = self.devices.lock().unwrap().find(ioreq.addr);
+
+                match dev {
+                    Some(dev) => {
+                        if let Err(e) = dev.io_event(ioreq) {
+                            println!("guest {}: ioreq failed: {e}", self.fe_domid);
+                            ioreq.data = 0;
+
+                            if matches!(
+                                e,
+                                Error::VhostFrontendError(_) | Error::VhostFrontendActivateError(_)
+                            ) {
+                                dev.dead_evt.write(1).ok();
+                            }
+                        }
+                    }
+
+                    // Answer with zeros so the vcpu never blocks on a dead device.
+                    None => ioreq.data = 0,
+                }
             }
 
             IOREQ_TYPE_INVALIDATE => println!("Invalidate Ioreq type is Not implemented"),
@@ -147,9 +192,9 @@ impl XenGuest {
     }
 
     fn setup_events(self: Arc<Self>) -> Result<()> {
-        let xfd = self.xec.lock().unwrap().fd()? as i32;
         let efd = self.exit.as_raw_fd();
-        let epoll = XenEpoll::new(vec![efd, xfd])?;
+        let xfd = self.xec.lock().unwrap().fd()? as i32;
+        let epoll = self.epoll.clone();
         let guest = self.clone();
 
         *self.handle.lock().unwrap() = Some(
@@ -162,7 +207,11 @@ impl XenGuest {
                             break;
                         }
 
-                        guest.io_event().ok();
+                        if fd == xfd {
+                            guest.io_event().ok();
+                        } else {
+                            guest.device_dead(fd);
+                        }
                     }
                 })
                 .unwrap(),

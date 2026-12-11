@@ -65,4 +65,14 @@ impl XenEpoll {
             }
         }
     }
+
+    pub fn add(&self, fd: i32) -> Result<()> {
+        self.0
+            .ctl(
+                ControlOperation::Add,
+                fd,
+                EpollEvent::new(EventSet::IN, fd as u64),
+            )
+            .map_err(Error::RegisterExitEvent)
+    }
 }

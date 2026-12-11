@@ -84,7 +84,9 @@ fn main() -> Result<()> {
                 .name(format!("frontend {} - {}", fe_domid, dev_id))
                 .spawn(move || {
                     if new {
-                        f.add_device(fe_domid, dev_id).unwrap();
+                        if let Err(e) = f.add_device(fe_domid, dev_id) {
+                            eprintln!("Failed to add device {fe_domid}/{dev_id}: {e}");
+                        }
                     } else {
                         f.remove_device(fe_domid, dev_id);
                     }
