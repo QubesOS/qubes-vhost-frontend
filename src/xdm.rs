@@ -9,8 +9,6 @@ use super::{Error, Result};
 use xen_bindings::bindings::ioreq;
 use xen_ioctls::{XenDeviceModelHandle, HVM_IOREQSRV_BUFIOREQ_OFF};
 
-pub const VIRTIO_IRQ_HIGH: u32 = 1;
-
 pub struct XenDeviceModel {
     xdmh: XenDeviceModelHandle,
     id: Option<u16>,
@@ -83,17 +81,6 @@ impl XenDeviceModel {
         self.xdmh
             .unmap_io_range_from_ioreq_server(self.domid, self.ioserver_id(), 1, start, end)
             .map_err(Error::XenIoctlError)
-    }
-
-    pub fn set_irqfd(&self, fd: EventFd, irq: u32, set: bool) -> Result<()> {
-        if set {
-            self.xdmh
-                .set_irqfd(fd, self.domid, irq, VIRTIO_IRQ_HIGH as u8)
-        } else {
-            self.xdmh
-                .clear_irqfd(fd, self.domid, irq, VIRTIO_IRQ_HIGH as u8)
-        }
-        .map_err(Error::XenIoctlError)
     }
 
     pub fn set_ioeventfd(

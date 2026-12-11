@@ -24,7 +24,7 @@ use virtio_bindings::virtio_mmio::{
 };
 use virtio_bindings::virtio_ring::{__virtio16, vring_avail, vring_used, vring_used_elem};
 use virtio_queue::desc::RawDescriptor;
-use virtio_queue::{desc::Descriptor, Queue, QueueT};
+use virtio_queue::{Queue, QueueT};
 use vm_memory::{
     guest_memory::FileOffset, GuestAddress, GuestMemoryRegion, MmapRange, MmapRegion, MmapXenFlags,
 };
@@ -87,7 +87,6 @@ pub struct XenMmio {
     regions: Vec<GuestRegion>,
     foreign_mapping: bool,
     guest_size: usize,
-    guest: Arc<XenGuest>,
 }
 
 impl XenMmio {
@@ -117,7 +116,6 @@ impl XenMmio {
             regions: Vec::new(),
             foreign_mapping,
             guest_size,
-            guest: guest.clone(),
         };
 
         let xfm = guest.xfm.lock().unwrap();

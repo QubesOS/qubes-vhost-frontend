@@ -5,18 +5,14 @@
 
 use std::str;
 
-use xen_bindings::bindings::{
-    xenbus_state_XenbusStateConnected, xenbus_state_XenbusStateInitialised, xs_watch_type,
-    xs_watch_type_XS_WATCH_PATH,
-};
+use xen_bindings::bindings::{xs_watch_type, xs_watch_type_XS_WATCH_PATH};
 use xen_store::XenStoreHandle;
 
 use super::{epoll::XenEpoll, Error, Result, BACKEND_PATH};
 
 use xen_bindings::bindings::{
     xenbus_state_XenbusStateClosed, xenbus_state_XenbusStateClosing,
-    xenbus_state_XenbusStateInitWait, xenbus_state_XenbusStateInitialising,
-    xenbus_state_XenbusStateUnknown,
+    xenbus_state_XenbusStateInitialising, xenbus_state_XenbusStateUnknown,
 };
 
 pub struct XsHandle {
