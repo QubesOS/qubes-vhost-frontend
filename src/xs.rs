@@ -20,6 +20,8 @@ pub struct XsHandle {
     epoll: Option<XenEpoll>,
 }
 
+const WAIT_STATE_TIMEOUT_MS: i32 = 10_000;
+
 impl XsHandle {
     pub fn new() -> Result<Self> {
         Ok(Self {
@@ -69,12 +71,17 @@ impl XsHandle {
 
     fn wait_state(&self, base: &str, state: u32) -> Result<u32> {
         let state = state | 1 << xenbus_state_XenbusStateUnknown;
+        let epoll = XenEpoll::new(vec![self.fileno()?])?;
 
         loop {
             let val = self.read_int(base, "state")?;
 
             if ((1 << val) & state) != 0 {
                 return Ok(val);
+            }
+
+            if !epoll.wait_timeout(WAIT_STATE_TIMEOUT_MS)? {
+                return Err(Error::XBStateTimeout);
             }
 
             self.read_path()?;

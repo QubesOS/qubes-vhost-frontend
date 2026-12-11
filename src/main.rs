@@ -62,6 +62,8 @@ pub enum Error {
     EpollWait(io::Error),
     #[error("Xen Bus Invalid State")]
     XBInvalidState,
+    #[error("Timed out waiting for Xen Bus state")]
+    XBStateTimeout,
     #[error("Failed to kick backend: {0:?}")]
     EventFdWriteFailed(io::Error),
 }

@@ -50,4 +50,19 @@ impl XenEpoll {
             }
         }
     }
+
+    pub fn wait_timeout(&self, timeout_ms: i32) -> Result<bool> {
+        let mut events = vec![EpollEvent::new(EventSet::empty(), 0); 1];
+
+        loop {
+            match self.0.wait(timeout_ms, &mut events[..]) {
+                Ok(n) => return Ok(n > 0),
+                Err(e) => {
+                    if e.kind() != std::io::ErrorKind::Interrupted {
+                        return Err(Error::EpollWait(e));
+                    }
+                }
+            }
+        }
+    }
 }
