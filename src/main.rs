@@ -10,6 +10,7 @@ mod guest;
 mod interrupt;
 mod mmio;
 mod supported_devices;
+mod vhost_user_frontend;
 mod xdm;
 mod xec;
 mod xfm;

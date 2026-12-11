@@ -7,8 +7,8 @@ use std::fs::OpenOptions;
 use std::sync::Arc;
 
 use vhost::vhost_user::message::{VhostUserProtocolFeatures, VHOST_USER_CONFIG_OFFSET};
-use vhost_user_frontend::{Generic, VirtioDevice};
-use vhost_user_frontend::{GuestRegion, GuestRegionCollection};
+use crate::vhost_user_frontend::Generic;
+use crate::vhost_user_frontend::{GuestRegion, GuestRegionCollection};
 use virtio_bindings::virtio_config::{VIRTIO_F_ACCESS_PLATFORM, VIRTIO_F_VERSION_1};
 use virtio_bindings::virtio_mmio::{
     VIRTIO_MMIO_CONFIG_GENERATION, VIRTIO_MMIO_DEVICE_FEATURES, VIRTIO_MMIO_DEVICE_FEATURES_SEL,
@@ -265,6 +265,7 @@ impl XenMmio {
                         self.activate_device(dev, dev.guest.fe_domid)?;
                     }
                 } else {
+                    vq.ready = 0;
                     self.destroy_vq();
                 }
             }

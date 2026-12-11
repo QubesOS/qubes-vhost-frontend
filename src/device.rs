@@ -13,7 +13,7 @@ use std::{
 };
 
 use lazy_static::lazy_static;
-use vhost_user_frontend::{Generic, VhostUserConfig, VirtioDevice, VirtioDeviceType};
+use crate::vhost_user_frontend::{Generic, VhostUserConfig, VirtioDeviceType};
 use vmm_sys_util::eventfd::{EventFd, EFD_NONBLOCK};
 use xen_bindings::bindings::{
     ioreq, xenbus_state_XenbusStateClosed, xenbus_state_XenbusStateClosing,
@@ -180,17 +180,26 @@ impl XenDevice {
     }
 
     pub fn setup_ioreq(&self) -> Result<()> {
-        self.guest
-            .xdm
-            .lock()
-            .unwrap()
-            .map_io_range_to_ioreq_server(self.addr, VIRTIO_MMIO_IO_SIZE)?;
+        if self.guest.mapped.lock().unwrap().insert(self.addr) {
+            let res = self
+                .guest
+                .xdm
+                .lock()
+                .unwrap()
+                .map_io_range_to_ioreq_server(self.addr, VIRTIO_MMIO_IO_SIZE);
+
+            if let Err(e) = res {
+                self.guest.mapped.lock().unwrap().remove(&self.addr);
+                return Err(e);
+            }
+        }
         self.xsh
             .write_int(&self.be, "state", xenbus_state_XenbusStateConnected)?;
         Ok(())
     }
 
     pub fn destroy_ioreq(&self) -> Result<()> {
+        self.guest.mapped.lock().unwrap().remove(&self.addr);
         self.guest
             .xdm
             .lock()
@@ -199,6 +208,14 @@ impl XenDevice {
         self.xsh
             .write_int(&self.be, "state", xenbus_state_XenbusStateClosed)?;
         Ok(())
+    }
+
+    pub fn close(&self) {
+        // Fast path: the guest is still tearing down and will read the
+        // range; keep it mapped so the zero-fill answers apply.
+        self.xsh
+            .write_int(&self.be, "state", xenbus_state_XenbusStateClosed)
+            .ok();
     }
 
     pub fn io_event(&self, ioreq: &mut ioreq) -> Result<()> {
@@ -231,6 +248,10 @@ impl XenDevice {
         self.gdev.lock().unwrap().reset();
         self.gdev.lock().unwrap().shutdown();
 
-        self.destroy_ioreq().ok();
+        if wait_for_guest {
+            self.destroy_ioreq().ok();
+        } else {
+            self.close();
+        }
     }
 }

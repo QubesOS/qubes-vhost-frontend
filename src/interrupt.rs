@@ -3,9 +3,8 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-use std::{io::Result as IoResult, sync::Arc};
+use std::sync::Arc;
 
-use vhost_user_frontend::{VirtioInterrupt, VirtioInterruptType};
 use vmm_sys_util::eventfd::EventFd;
 
 use crate::xec::XenEventChannel;
@@ -28,14 +27,8 @@ impl XenInterrupt {
 
         xen_int
     }
-}
 
-impl VirtioInterrupt for XenInterrupt {
-    fn trigger(&self, _int_type: VirtioInterruptType) -> IoResult<()> {
-        Ok(())
-    }
-
-    fn notifier(&self, _int_type: VirtioInterruptType) -> Option<EventFd> {
+    pub fn notifier(&self) -> Option<EventFd> {
         Some(self.call.try_clone().unwrap())
     }
 }

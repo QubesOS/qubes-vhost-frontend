@@ -362,20 +362,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "vhost-user-frontend"
-version = "0.1.0"
-source = "git+https://github.com/QubesOS/vhost?branch=xen-frontend#479090d4e28572a6b3c365c2838dc27edd793807"
-dependencies = [
- "epoll",
- "libc",
- "log",
- "vhost",
- "virtio-queue",
- "vm-memory",
- "vmm-sys-util",
-]
-
-[[package]]
 name = "virtio-bindings"
 version = "0.2.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -477,7 +463,6 @@ version = "0.1.0"
 source = "git+https://github.com/QubesOS/rust-vmm-xen?branch=virtio-pvh#96695ad21678039c0e39757989076f27675ededd"
 dependencies = [
  "libc",
- "nix",
  "vmm-sys-util",
  "xen-bindings",
 ]
@@ -487,13 +472,13 @@ name = "xen-vhost-frontend"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "epoll",
  "field-offset",
  "lazy_static",
  "libc",
  "log",
  "thiserror",
  "vhost",
- "vhost-user-frontend",
  "virtio-bindings",
  "virtio-queue",
  "vm-memory",
