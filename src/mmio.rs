@@ -148,7 +148,8 @@ impl XenMmio {
         offset: u64,
     ) -> Result<()> {
         let mut data: u64 = 0;
-        gdev.read_config(offset, &mut data.as_mut_slice()[0..ioreq.size as usize]);
+        let len = (ioreq.size as usize).min(8);
+        gdev.read_config(offset, &mut data.as_mut_slice()[0..len]);
         ioreq.data = data;
 
         Ok(())
@@ -160,12 +161,16 @@ impl XenMmio {
         gdev: &mut VhostUserDevice,
         offset: u64,
     ) -> Result<()> {
-        gdev.write_config(offset, &ioreq.data.to_ne_bytes()[0..ioreq.size as usize]);
+        let len = (ioreq.size as usize).min(8);
+        gdev.write_config(offset, &ioreq.data.to_ne_bytes()[0..len]);
         Ok(())
     }
 
     fn io_read(&self, ioreq: &mut ioreq, dev: &XenDevice, offset: u64) -> Result<()> {
-        let vq = &self.vq[self.queue_sel as usize];
+        let vq = self
+            .vq
+            .get(self.queue_sel as usize)
+            .ok_or(Error::InvalidMmioAddr("queue_sel", self.queue_sel as u64))?;
         let gdev = dev.gdev.lock().unwrap();
 
         ioreq.data = match offset as u32 {
@@ -210,11 +215,28 @@ impl XenMmio {
     }
 
     fn io_write(&mut self, ioreq: &ioreq, dev: &XenDevice, offset: u64) -> Result<()> {
-        let vq = &mut self.vq[self.queue_sel as usize];
+        if offset as u32 == VIRTIO_MMIO_QUEUE_SEL && (ioreq.data as usize) >= self.queues_count {
+            return Err(Error::InvalidMmioAddr("queue_sel", ioreq.data));
+        }
+
+        let vq = self
+            .vq
+            .get_mut(self.queue_sel as usize)
+            .ok_or(Error::InvalidMmioAddr("queue_sel", self.queue_sel as u64))?;
 
         match offset as u32 {
-            VIRTIO_MMIO_DEVICE_FEATURES_SEL => self.device_features_sel = ioreq.data as u32,
-            VIRTIO_MMIO_DRIVER_FEATURES_SEL => self.driver_features_sel = ioreq.data as u32,
+            VIRTIO_MMIO_DEVICE_FEATURES_SEL => {
+                if (ioreq.data as u32) > 1 {
+                    return Err(Error::InvalidFeatureSel(ioreq.data as u32));
+                }
+                self.device_features_sel = ioreq.data as u32;
+            }
+            VIRTIO_MMIO_DRIVER_FEATURES_SEL => {
+                if (ioreq.data as u32) > 1 {
+                    return Err(Error::InvalidFeatureSel(ioreq.data as u32));
+                }
+                self.driver_features_sel = ioreq.data as u32;
+            }
             VIRTIO_MMIO_QUEUE_SEL => self.queue_sel = ioreq.data as u32,
             VIRTIO_MMIO_STATUS => self.status = ioreq.data as u32,
             VIRTIO_MMIO_QUEUE_NUM => vq.size = ioreq.data as u32,
@@ -347,7 +369,7 @@ impl XenMmio {
         let mut offset = XEN_GRANT_ADDR_OFF;
 
         for region in &regions {
-            let size = (region.start_addr().0 - offset) as usize;
+            let size = region.start_addr().0.saturating_sub(offset) as usize;
             self.map_grant_region(offset, size, domid, MmapXenFlags::NO_ADVANCE_MAP.bits())?;
             offset = region.start_addr().0 + region.len() + XC_PAGE_SIZE as u64 - 1;
             offset = (offset >> XC_PAGE_SHIFT) << XC_PAGE_SHIFT;
@@ -356,7 +378,8 @@ impl XenMmio {
         // Regions are mapped from address 0 until end of all virtqueues, lets map the rest now.
         self.map_grant_region(
             offset,
-            self.guest_size - (offset - XEN_GRANT_ADDR_OFF) as usize,
+            self.guest_size
+                .saturating_sub((offset - XEN_GRANT_ADDR_OFF) as usize),
             domid,
             MmapXenFlags::NO_ADVANCE_MAP.bits(),
         )?;
@@ -369,9 +392,16 @@ impl XenMmio {
     }
 
     fn init_vq(&mut self, domid: u16) -> Result<()> {
-        let vq = &mut self.vq[self.queue_sel as usize];
+        let vq = self
+            .vq
+            .get_mut(self.queue_sel as usize)
+            .ok_or(Error::InvalidMmioAddr("queue_sel", self.queue_sel as u64))?;
         let kick = vq.kick.try_clone().unwrap();
         let vq_size = vq.size;
+
+        if vq_size == 0 {
+            return Err(Error::InvalidMmioAddr("queue_num", 0));
+        }
 
         let desc = ((vq.desc_hi as u64) << 32) | vq.desc_lo as u64;
         let avail = ((vq.avail_hi as u64) << 32) | vq.avail_lo as u64;
@@ -381,7 +411,8 @@ impl XenMmio {
             return Err(Error::UnexpectedVqInitState { desc, avail, used });
         }
 
-        let mut queue = Queue::new(vq_size as u16).unwrap();
+        let mut queue = Queue::new(vq_size as u16)
+            .map_err(|_| Error::InvalidMmioAddr("queue_num", vq_size as u64))?;
         queue.set_desc_table_address(Some((desc & 0xFFFFFFFF) as u32), Some((desc >> 32) as u32));
         queue.set_avail_ring_address(
             Some((avail & 0xFFFFFFFF) as u32),

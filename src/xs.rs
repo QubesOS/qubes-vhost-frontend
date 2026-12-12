@@ -87,7 +87,7 @@ impl XsHandle {
         loop {
             let val = self.read_int(base, "state")?;
 
-            if ((1 << val) & state) != 0 {
+            if val < 32 && ((1u32 << val) & state) != 0 {
                 return Ok(val);
             }
 
