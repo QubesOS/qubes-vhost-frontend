@@ -3,7 +3,6 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-use clap::Parser;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
@@ -22,18 +21,6 @@ use crate::xec::XenEventChannel;
 use super::{guest::XenGuest, interrupt::XenInterrupt, mmio::XenMmio, Error, Result, XsHandle};
 
 pub const VIRTIO_MMIO_IO_SIZE: u64 = 0x200;
-
-#[derive(Parser, Debug)]
-#[clap(author, version, about, long_about = None)]
-struct DeviceArgs {
-    /// Location of vhost-user Unix domain socket.
-    #[clap(short, long)]
-    socket_path: String,
-}
-
-lazy_static::lazy_static! {
-    static ref DEVICE_ARGS: DeviceArgs = DeviceArgs::parse();
-}
 
 pub struct XenDevice {
     pub gdev: Mutex<VhostUserDevice>,
@@ -104,7 +91,7 @@ impl XenDevice {
             return Err(Error::XenDevNotSupported(compatible));
         };
 
-        let socket = DEVICE_ARGS.socket_path.to_owned() + dev.name + ".sock";
+        let socket = format!("/tmp/owo/{}.sock", dev.name);
 
         log::info!(
             "Connecting to {} device backend over {} socket..",
