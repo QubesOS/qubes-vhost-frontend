@@ -3,9 +3,8 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-use std::fs::File;
 use std::io;
-use std::os::unix::io::{AsRawFd, FromRawFd};
+use std::os::unix::io::AsRawFd;
 use std::sync::{Arc, Mutex};
 
 use libc::EFD_NONBLOCK;
@@ -14,6 +13,7 @@ use vhost::vhost_user::message::{
 };
 use vhost::vhost_user::VhostUserFrontend;
 use virtio_queue::Queue;
+use vmm_sys_util::epoll::{ControlOperation, Epoll, EpollEvent, EventSet};
 use vmm_sys_util::eventfd::EventFd;
 
 use crate::interrupt::XenInterrupt;
@@ -32,27 +32,29 @@ fn run_worker(
     vu: Arc<Mutex<VhostUserHandle>>,
     kill_evt: EventFd,
 ) -> std::result::Result<(), String> {
-    let epoll_fd = epoll::create(true).map_err(|e| format!("epoll create: {e}"))?;
-    let epoll_file = unsafe { File::from_raw_fd(epoll_fd) };
+    let epoll = Epoll::new().map_err(|e| format!("epoll create: {e}"))?;
 
-    let add = |fd: i32, data: u64, evts: epoll::Events| {
-        epoll::ctl(
-            epoll_file.as_raw_fd(),
-            epoll::ControlOptions::EPOLL_CTL_ADD,
-            fd,
-            epoll::Event::new(evts, data),
+    epoll
+        .ctl(
+            ControlOperation::Add,
+            kill_evt.as_raw_fd(),
+            EpollEvent::new(EventSet::IN, KILL_EVENT),
         )
-        .map_err(|e| format!("epoll ctl: {e}"))
-    };
+        .map_err(|e| format!("epoll ctl: {e}"))?;
 
-    add(kill_evt.as_raw_fd(), KILL_EVENT, epoll::Events::EPOLLIN)?;
     let sock_fd = vu.lock().unwrap().socket_handle().as_raw_fd();
-    add(sock_fd, HUP_EVENT, epoll::Events::EPOLLHUP)?;
+    epoll
+        .ctl(
+            ControlOperation::Add,
+            sock_fd,
+            EpollEvent::new(EventSet::HANG_UP, HUP_EVENT),
+        )
+        .map_err(|e| format!("epoll ctl: {e}"))?;
 
-    let mut events = vec![epoll::Event::new(epoll::Events::empty(), 0); 100];
+    let mut events = vec![EpollEvent::new(EventSet::empty(), 0); 100];
 
     loop {
-        let num = match epoll::wait(epoll_file.as_raw_fd(), -1, &mut events[..]) {
+        let num = match epoll.wait(-1, &mut events[..]) {
             Ok(n) => n,
             Err(e) => {
                 if e.kind() == io::ErrorKind::Interrupted {
@@ -63,13 +65,10 @@ fn run_worker(
         };
 
         for ev in events.iter().take(num) {
-            match ev.data {
+            match ev.data() {
                 KILL_EVENT => return Ok(()),
                 HUP_EVENT => return Err("backend hangup".to_string()),
-                _ => {
-                    let data = ev.data; // E0793 alignment bs
-                    return Err(format!("unknown epoll event {}", data));
-                }
+                data => return Err(format!("unknown epoll event {}", data)),
             }
         }
     }

@@ -152,16 +152,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "epoll"
-version = "4.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e74d68fe2927dbf47aa976d14d93db9b23dced457c7bb2bdc6925a16d31b736e"
-dependencies = [
- "bitflags 2.13.2",
- "libc",
-]
-
-[[package]]
 name = "field-offset"
 version = "0.3.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -472,7 +462,6 @@ name = "xen-vhost-frontend"
 version = "0.1.0"
 dependencies = [
  "clap",
- "epoll",
  "field-offset",
  "lazy_static",
  "libc",
