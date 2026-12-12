@@ -247,7 +247,6 @@ impl XenDevice {
         }
 
         self.gdev.lock().unwrap().reset();
-        self.gdev.lock().unwrap().shutdown();
 
         if wait_for_guest {
             self.destroy_ioreq().ok();

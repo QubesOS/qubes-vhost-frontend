@@ -5,10 +5,12 @@ use vhost::Error as VhostError;
 use virtio_queue::Error as QueueError;
 use vm_memory::GuestRegionCollectionError as MmapError;
 
-pub(crate) use vu_common_ctrl::VhostUserHandle;
-
-pub mod vu_common_ctrl;
-pub use self::vu_common_ctrl::VhostUserConfig;
+#[derive(Debug, Clone)]
+pub struct VhostUserConfig {
+    pub socket: String,
+    pub num_queues: usize,
+    pub queue_size: u16,
+}
 
 #[derive(Debug)]
 pub enum Error {

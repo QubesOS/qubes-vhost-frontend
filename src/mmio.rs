@@ -155,7 +155,7 @@ impl XenMmio {
         Ok(mmio)
     }
 
-    fn config_read(&self, ioreq: &mut ioreq, gdev: &Generic, offset: u64) -> Result<()> {
+    fn config_read(&self, ioreq: &mut ioreq, gdev: &mut Generic, offset: u64) -> Result<()> {
         let mut data: u64 = 0;
         gdev.read_config(offset, &mut data.as_mut_slice()[0..ioreq.size as usize]);
         ioreq.data = data;

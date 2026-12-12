@@ -1,35 +1,42 @@
+// Copyright 2019 Intel Corporation. All Rights Reserved.
 // Copyright 2022 Linaro Ltd. All Rights Reserved.
 //          Viresh Kumar <viresh.kumar@linaro.org>
 //
 // SPDX-License-Identifier: Apache-2.0
 
+use std::convert::TryFrom;
+use std::convert::TryInto;
 use std::io;
-use std::os::unix::io::AsRawFd;
-use std::sync::{Arc, Mutex};
-use std::thread::Builder;
+use std::os::unix::io::{AsRawFd, RawFd};
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::thread::{sleep, Builder};
+use std::time::{Duration, Instant};
 
 use libc::EFD_NONBLOCK;
 use vhost::vhost_user::message::{
-    VhostUserConfigFlags, VhostUserProtocolFeatures, VhostUserVirtioFeatures,
+    VhostUserConfigFlags, VhostUserHeaderFlag, VhostUserProtocolFeatures, VhostUserVirtioFeatures,
 };
-use vhost::vhost_user::VhostUserFrontend;
-use virtio_queue::Queue;
+use vhost::vhost_user::{Frontend, VhostUserFrontend};
+use vhost::{VhostBackend, VhostUserMemoryRegionInfo, VringConfigData};
+use virtio_queue::{desc::RawDescriptor, Queue, QueueT};
+use vm_memory::{GuestAddress, GuestMemoryBackend, GuestRegionCollectionError as MmapError};
 use vmm_sys_util::epoll::{ControlOperation, Epoll, EpollEvent, EventSet};
 use vmm_sys_util::eventfd::EventFd;
 
 use crate::interrupt::XenInterrupt;
 
-use super::{ActivateError, ActivateResult, Error, Result, VhostUserHandle, VirtioDeviceType, GM};
+use super::{
+    get_host_address_range, ActivateError, ActivateResult, Error, GuestRegionCollection, Result,
+    VirtioDeviceType, GM,
+};
 use vm_memory::GuestAddressSpace;
 
 const MIN_NUM_QUEUES: usize = 1;
 const KILL_EVENT: u64 = 1;
 const HUP_EVENT: u64 = 16;
 
-fn run_worker(
-    vu: Arc<Mutex<VhostUserHandle>>,
-    kill_evt: EventFd,
-) -> std::result::Result<(), String> {
+fn run_worker(sock_fd: RawFd, kill_evt: EventFd) -> std::result::Result<(), String> {
     let epoll = Epoll::new().map_err(|e| format!("epoll create: {e}"))?;
 
     epoll
@@ -40,7 +47,6 @@ fn run_worker(
         )
         .map_err(|e| format!("epoll ctl: {e}"))?;
 
-    let sock_fd = vu.lock().unwrap().socket_handle().as_raw_fd();
     epoll
         .ctl(
             ControlOperation::Add,
@@ -73,11 +79,11 @@ fn run_worker(
 }
 
 pub struct Generic {
-    vu: Option<Arc<Mutex<VhostUserHandle>>>,
+    vu: Frontend,
+    sock_fd: RawFd,
+    queue_indexes: Vec<usize>,
     acked_features: u64,
-    acked_protocol_features: u64,
     vu_num_queues: usize,
-    guest_memory: Option<GM>,
     kill_evt: Option<EventFd>,
     exit_evt: EventFd,
     device_features: u64,
@@ -95,15 +101,35 @@ impl Generic {
     ) -> Result<Generic> {
         let num_queues = vu_cfg.num_queues;
 
-        let vu = VhostUserHandle::connect_vhost_user(&vu_cfg.socket, num_queues as u64)?;
-        let device_features = vu.device_features()?;
+        let now = Instant::now();
+
+        // Retry connecting for a full minute
+        let vu = loop {
+            match Frontend::connect(&vu_cfg.socket, num_queues as u64) {
+                Ok(vu) => break vu,
+                Err(err) => {
+                    sleep(Duration::from_millis(100));
+
+                    if now.elapsed().as_secs() >= 60 {
+                        log::error!(
+                            "Failed connecting the backend after trying for 1 minute: {:?}",
+                            err
+                        );
+                        return Err(Error::VhostUserConnect);
+                    }
+                }
+            }
+        };
+
+        let sock_fd = vu.as_raw_fd();
+        let device_features = vu.get_features().map_err(Error::VhostUserGetFeatures)?;
 
         Ok(Generic {
-            vu: Some(Arc::new(Mutex::new(vu))),
+            vu,
+            sock_fd,
+            queue_indexes: Vec::new(),
             acked_features: 0,
-            acked_protocol_features: 0,
             vu_num_queues: num_queues,
-            guest_memory: None,
             kill_evt: None,
             exit_evt,
             device_features,
@@ -130,7 +156,6 @@ impl Generic {
         avail_features: u64,
         avail_protocol_features: VhostUserProtocolFeatures,
     ) -> Result<(u64, u64)> {
-        let mut vu = self.vu.as_ref().unwrap().lock().unwrap();
         let avail_protocol_features = avail_protocol_features
             | VhostUserProtocolFeatures::MQ
             | VhostUserProtocolFeatures::CONFIG
@@ -146,12 +171,44 @@ impl Generic {
 
         let avail_features = avail_features | VhostUserVirtioFeatures::PROTOCOL_FEATURES.bits();
 
-        let (acked_features, acked_protocol_features) =
-            vu.negotiate_features_vhost_user(avail_features, avail_protocol_features)?;
+        // Set vhost-user owner.
+        self.vu.set_owner().map_err(Error::VhostUserSetOwner)?;
+
+        // Get features from backend, do negotiation to get a feature collection which
+        // both VMM and backend support.
+        let backend_features = self
+            .vu
+            .get_features()
+            .map_err(Error::VhostUserGetFeatures)?;
+        let acked_features = avail_features & backend_features;
+
+        let acked_protocol_features =
+            if acked_features & VhostUserVirtioFeatures::PROTOCOL_FEATURES.bits() != 0 {
+                let backend_protocol_features = self
+                    .vu
+                    .get_protocol_features()
+                    .map_err(Error::VhostUserGetProtocolFeatures)?;
+
+                let acked_protocol_features = avail_protocol_features & backend_protocol_features;
+
+                self.vu
+                    .set_protocol_features(acked_protocol_features)
+                    .map_err(Error::VhostUserSetProtocolFeatures)?;
+
+                acked_protocol_features
+            } else {
+                VhostUserProtocolFeatures::empty()
+            };
+
+        if avail_protocol_features.contains(VhostUserProtocolFeatures::REPLY_ACK)
+            && acked_protocol_features.contains(VhostUserProtocolFeatures::REPLY_ACK)
+        {
+            self.vu.set_hdr_flags(VhostUserHeaderFlag::NEED_REPLY);
+        }
 
         let backend_num_queues =
-            if acked_protocol_features & VhostUserProtocolFeatures::MQ.bits() != 0 {
-                vu.socket_handle()
+            if acked_protocol_features.bits() & VhostUserProtocolFeatures::MQ.bits() != 0 {
+                self.vu
                     .get_queue_num()
                     .map_err(Error::VhostUserGetQueueMaxNum)? as usize
             } else {
@@ -165,16 +222,14 @@ impl Generic {
         }
 
         self.acked_features = acked_features;
-        self.acked_protocol_features = acked_protocol_features;
 
-        Ok((acked_features, acked_protocol_features))
+        Ok((acked_features, acked_protocol_features.bits()))
     }
 
-    pub fn read_config(&self, offset: u64, data: &mut [u8]) {
-        let mut vu = self.vu.as_ref().unwrap().lock().unwrap();
+    pub fn read_config(&mut self, offset: u64, data: &mut [u8]) {
         let len = data.len();
         let config_space: Vec<u8> = vec![0u8; len];
-        let Ok((_, config_space)) = vu.socket_handle().get_config(
+        let Ok((_, config_space)) = self.vu.get_config(
             offset as u32,
             len as u32,
             VhostUserConfigFlags::WRITABLE,
@@ -189,15 +244,119 @@ impl Generic {
     }
 
     pub fn write_config(&mut self, offset: u64, data: &[u8]) {
-        let mut vu = self.vu.as_ref().unwrap().lock().unwrap();
-        let Ok(()) =
-            vu.socket_handle()
-                .set_config(offset as u32, VhostUserConfigFlags::WRITABLE, data)
+        let Ok(()) = self
+            .vu
+            .set_config(offset as u32, VhostUserConfigFlags::WRITABLE, data)
         else {
             log::warn!("Could not write_config, socket's dead!");
             let _ = self.exit_evt.write(1);
             return;
         };
+    }
+
+    fn update_mem_table(&mut self, mem: &GuestRegionCollection) -> Result<()> {
+        let mut regions = Vec::new();
+        for region in mem.iter() {
+            let info = VhostUserMemoryRegionInfo::try_from(region)
+                .map_err(|_| Error::VhostUserMemoryRegion(MmapError::NoMemoryRegion))?;
+            regions.push(info);
+        }
+
+        self.vu
+            .set_mem_table(regions.as_slice())
+            .map_err(Error::VhostUserSetMemTable)?;
+
+        Ok(())
+    }
+
+    fn setup_vhost_user(
+        &mut self,
+        mem: &GuestRegionCollection,
+        queues: Vec<(usize, Queue, EventFd)>,
+        virtio_interrupt: &Arc<XenInterrupt>,
+        acked_features: u64,
+    ) -> Result<()> {
+        self.vu
+            .set_features(acked_features)
+            .map_err(Error::VhostUserSetFeatures)?;
+
+        // Let's first provide the memory table to the backend.
+        self.update_mem_table(mem)?;
+
+        // Send set_vring_num here, since it could tell backends, like SPDK,
+        // how many virt queues to be handled, which backend required to know
+        // at early stage.
+        for (queue_index, queue, _) in queues.iter() {
+            self.vu
+                .set_vring_num(*queue_index, queue.size())
+                .map_err(Error::VhostUserSetVringNum)?;
+        }
+
+        for (queue_index, queue, queue_evt) in queues.iter() {
+            let actual_size: usize = queue.size().try_into().unwrap();
+
+            let config_data = VringConfigData {
+                queue_max_size: queue.max_size(),
+                queue_size: queue.size(),
+                flags: 0u32,
+                desc_table_addr: get_host_address_range(
+                    mem,
+                    GuestAddress(queue.desc_table()),
+                    actual_size * std::mem::size_of::<RawDescriptor>(),
+                )
+                .ok_or(Error::DescriptorTableAddress)? as u64,
+                // The used ring is {flags: u16; idx: u16; virtq_used_elem [{id: u16, len: u16}; actual_size]},
+                // i.e. 4 + (4 + 4) * actual_size.
+                used_ring_addr: get_host_address_range(
+                    mem,
+                    GuestAddress(queue.used_ring()),
+                    4 + actual_size * 8,
+                )
+                .ok_or(Error::UsedAddress)? as u64,
+                // The used ring is {flags: u16; idx: u16; elem [u16; actual_size]},
+                // i.e. 4 + (2) * actual_size.
+                avail_ring_addr: get_host_address_range(
+                    mem,
+                    GuestAddress(queue.avail_ring()),
+                    4 + actual_size * 2,
+                )
+                .ok_or(Error::AvailAddress)? as u64,
+                log_addr: None,
+            };
+
+            self.vu
+                .set_vring_addr(*queue_index, &config_data)
+                .map_err(Error::VhostUserSetVringAddr)?;
+            self.vu
+                .set_vring_base(
+                    *queue_index,
+                    queue
+                        .avail_idx(mem, Ordering::Acquire)
+                        .map_err(Error::GetAvailableIndex)?
+                        .0,
+                )
+                .map_err(Error::VhostUserSetVringBase)?;
+
+            if let Some(eventfd) = virtio_interrupt.notifier() {
+                self.vu
+                    .set_vring_call(*queue_index, &eventfd)
+                    .map_err(Error::VhostUserSetVringCall)?;
+            }
+
+            self.vu
+                .set_vring_kick(*queue_index, queue_evt)
+                .map_err(Error::VhostUserSetVringKick)?;
+
+            self.queue_indexes.push(*queue_index);
+        }
+
+        for queue_index in self.queue_indexes.clone() {
+            self.vu
+                .set_vring_enable(queue_index, true)
+                .map_err(Error::VhostUserSetVringEnable)?;
+        }
+
+        Ok(())
     }
 
     pub fn activate(
@@ -220,19 +379,8 @@ impl Generic {
             ActivateError::BadActivate
         })?;
         self.kill_evt = Some(kill_evt);
-        self.guest_memory = Some(mem.clone());
 
-        let vu = match &self.vu {
-            Some(vu) => vu.clone(),
-            None => {
-                log::error!("Missing vhost-user handle");
-                return Err(ActivateError::BadActivate);
-            }
-        };
-
-        vu.lock()
-            .unwrap()
-            .setup_vhost_user(&mem.memory(), queues, &interrupt, self.acked_features)
+        self.setup_vhost_user(&mem.memory(), queues, &interrupt, self.acked_features)
             .map_err(ActivateError::VhostUserSetup)?;
 
         let kill_evt = self.kill_evt.as_ref().unwrap().try_clone().unwrap();
@@ -240,11 +388,12 @@ impl Generic {
         let panic_evt = exit_evt.try_clone().unwrap();
         let name = self.name.clone();
         let err_name = name.clone();
+        let sock_fd = self.sock_fd;
         Builder::new()
             .name(name.clone())
             .spawn(move || {
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    if let Err(e) = run_worker(vu, kill_evt) {
+                    if let Err(e) = run_worker(sock_fd, kill_evt) {
                         log::error!("Error running worker: {:?}", e);
                         let _ = exit_evt.write(1);
                     }
@@ -263,21 +412,29 @@ impl Generic {
         Ok(())
     }
 
+    fn reset_vhost_user(&mut self) -> Result<()> {
+        for queue_index in self.queue_indexes.drain(..) {
+            self.vu
+                .set_vring_enable(queue_index, false)
+                .map_err(Error::VhostUserSetVringEnable)?;
+
+            self.vu
+                .get_vring_base(queue_index)
+                .map_err(Error::VhostUserGetVringBase)?;
+        }
+
+        Ok(())
+    }
+
     pub fn reset(&mut self) {
-        if let Some(vu) = &self.vu {
-            if let Err(e) = vu.lock().unwrap().reset_vhost_user() {
-                log::error!("Failed to reset vhost-user daemon: {:?}", e);
-            }
+        if let Err(e) = self.reset_vhost_user() {
+            log::error!("Failed to reset vhost-user daemon: {:?}", e);
         }
 
         if let Some(kill_evt) = self.kill_evt.take() {
             // Ignore the result because there is nothing we can do about it.
             let _ = kill_evt.write(1);
         }
-    }
-
-    pub fn shutdown(&mut self) {
-        self.vu = None;
     }
 }
 
