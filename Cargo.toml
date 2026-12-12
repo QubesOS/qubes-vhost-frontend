@@ -6,6 +6,9 @@ keywords = ["xen", "vhost-user", "virtio", "frontend"]
 description = "Xen vhost frontend"
 license = "Apache-2.0 OR BSD-3-Clause"
 edition = "2024"
+# "Features enabled on platform-specific dependencies for target architectures not currently being built are ignored."
+# See <https://doc.rust-lang.org/cargo/reference/features.html#feature-resolver-version-2>
+resolver = "2"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
@@ -13,7 +16,7 @@ edition = "2024"
 libc = ">=0.2.95"
 log = { version = "0.4.14", features = ["alloc"] }
 thiserror = "2.0"
-vhost = { version = "0.18", features = ["vhost-user-backend", "vhost-kern", "vhost-user-frontend", "xen"] }
+vhost = { version = "0.18", features = ["vhost-user-frontend", "xen"] }
 virtio-bindings = "0.2.6"
 virtio-queue = "0.18"
 vm-memory = { version = "0.18", features = ["backend-mmap", "backend-atomic", "backend-bitmap", "xen"] }
