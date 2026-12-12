@@ -11,7 +11,6 @@
 //
 // SPDX-License-Identifier: Apache-2.0 AND BSD-3-Clause
 
-use std::convert::TryFrom;
 use std::convert::TryInto;
 use std::io;
 use std::os::unix::io::{AsRawFd, RawFd};
@@ -362,7 +361,7 @@ impl VhostUserDevice {
     fn update_mem_table(&mut self, mem: &GuestRegionCollection) -> Result<()> {
         let mut regions = Vec::new();
         for region in mem.iter() {
-            let info = VhostUserMemoryRegionInfo::try_from(region)
+            let info = VhostUserMemoryRegionInfo::from_guest_region(region)
                 .map_err(|_| Error::VhostUserMemoryRegion(MmapError::NoMemoryRegion))?;
             regions.push(info);
         }

@@ -16,7 +16,7 @@ lazy_static = "1.5.0"
 libc = ">=0.2.95"
 log = { version = "0.4.14", features = ["alloc"] }
 thiserror = "2.0"
-vhost = { git = "https://github.com/QubesOS/vhost", branch = "xen-frontend", features = ["vhost-user-backend", "vhost-kern", "vhost-user-frontend", "xen"] }
+vhost = { version = "0.18", features = ["vhost-user-backend", "vhost-kern", "vhost-user-frontend", "xen"] }
 virtio-bindings = "0.2.6"
 virtio-queue = "0.18"
 vm-memory = { version = "0.18", features = ["backend-mmap", "backend-atomic", "backend-bitmap", "xen"] }

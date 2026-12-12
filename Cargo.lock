@@ -341,8 +341,9 @@ dependencies = [
 
 [[package]]
 name = "vhost"
-version = "0.18.0"
-source = "git+https://github.com/QubesOS/vhost?branch=xen-frontend#479090d4e28572a6b3c365c2838dc27edd793807"
+version = "0.18.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8feccbba622dfd3ac9e94767ea73a39ee470c4b0917bb5627a2d998d8338cfd3"
 dependencies = [
  "bitflags 2.13.2",
  "libc",
