@@ -1,189 +1,62 @@
-# `xen-vhost-frontend`
+**This is NOT used in Qubes YET. But will be in the upcoming TECHNICAL PREVIEW of virtio-gpu support. Preview means preview, this is still in-development and not production quality.**
 
-## Description
-This program implements Xen specific `vhost-user-frontend`. This is PoC
-(proof-of-concept) implementation that lets us verify hypervisor-agnosticism of
-Rust based `vhost-user` backends.
+# qubes-vhost-frontend
 
-This is only tested for `AARCH64` currently.
+This is a `vhost-user` frontend server — a daemon that lets "unmodified" [vhost-user] device backends to serve [Xen] guests (x86-64 PVH), providing `virtio-mmio` devices to the guest kernel.
+We use it with [qubes-virtgpu-host].
 
-## Key components
+That "unmodified" is in big scare quotes because only backends that have Xen-specific memory mapping code, such those using the [vm-memory] crate, are supported.
+However, our interest for Qubes OS is not in sharing backends between different hypervisors, but in running backends securely.
+And this setup makes us happy because of the **privilege separation** it provides.
 
-- [xen-vhost-frontend](https://github.com/vireshk/xen-vhost-frontend/tree/main)
+`qubes-vhost-frontend` is the only privileged component here (having access to `/dev/xen/privcmd` and the `xenstored` socket), and it's only responsible for device initialization and forwarding config space I/O requests.
+The device backend itself does *not* need anything like that, it only gets `gntdev` to work with grants.
 
-  This is the Xen specific implementation of the `vhost-user-frontend` crate.
-  This is based on the EPAM's
-  [virtio-disk](https://github.com/xen-troops/virtio-disk) implementation.
+This codebase has been forked from [xen-vhost-frontend] made by Viresh Kumar at Linaro (on aarch64), who also did a lot of the heavy lifting upstreaming the prerequisites to the kernel (thank you!!)
+The history also goes all the way back to EPAM's [virtio-disk] (in C).
+And as with all virtualization-related Rust codebases, it may contain trace amounts of [crosvm] and [Cloud Hypervisor] code :)
 
-- [Xen](https://github.com/vireshk/xen/tree/master)
+Quite a bit of refactoring and simplification has been done, and this daemon properly communicates with the guest over xenbus to coordinate device setup, which is required with PVH domains — we can't just do what Arm does and pretend to not be Xen-specific at all, there's no generic interrupt controller around.
+The corresponding Linux changes are not upstream yet!! Patches will be sent soon.
 
-  Enable following config options:
+[vhost-user]: https://qemu-project.gitlab.io/qemu/interop/vhost-user.html
+[Xen]: https://xenproject.org/
+[qubes-virtgpu-host]: https://github.com/QubesOS/qubes-virtgpu-host
+[xen-vhost-frontend]: https://github.com/vireshk/xen-vhost-frontend
+[vm-memory]: https://crates.io/crates/vm-memory
+[virtio-disk]: https://github.com/xen-troops/virtio-disk
+[crosvm]: https://crosvm.dev/book/
+[Cloud Hypervisor]: https://www.cloudhypervisor.org/
 
-  ```
-  diff --git a/xen/arch/arm/configs/arm64_defconfig b/xen/arch/arm/configs/arm64_defconfig
-  index e69de29bb2d1..38ca05a8b416 100644
-  --- a/xen/arch/arm/configs/arm64_defconfig
-  +++ b/xen/arch/arm/configs/arm64_defconfig
-  @@ -0,0 +1,3 @@
-  +CONFIG_IOREQ_SERVER=y
-  +CONFIG_EXPERT=y
+## Development
 
-  ```
+Documenting more details is TBD.
 
-  xen-vhost-frontend accepts two arguments as of now, "socket-path" and
-  "foreign-mapping".
+The following script can be used to provision a device without toolstack support:
 
-  "socket-path" is the path where the socket will be present. xen-vhost-frontend
-  looks for a socket named in following format at this path:
-  "<device-name>.sock<N>", where device-name is the name that is defined in
-  "src/supported_devices.rs" and N is the index number (starts from 0) of the
-  device created, as you can create multiple instances of the same device for a
-  guest.
+```bash
+#!/bin/bash
+D=$1 # domain passed as argument
+DEV=16 # gpu
+SIZE=4K
+TY=virtio-mmio
 
-  "foreign-mapping" is of boolean type. If present, the memory regions created
-  by xen-vhost-frontend will be of type xen-foreign memory, which maps the
-  entire guest space in advance. With this, the guest configurations should
-  contain "grant_usage=0" parameter as we need guest to send foreign memory
-  regions.
+xenstore-write /local/domain/$D/device/$TY/$DEV/state 0
+xenstore-chmod -r /local/domain/$D/device/$TY/$DEV w$D
 
-  When "foreign-mapping" is not present in the arguments, the memory regions
-  created by xen-vhost-frontend are of type xen-grant memory, where the memory
-  is mapped/unmapped on the fly, as and when required. With this, the guest
-  configuration should contain "grant_usage=1" parameter, as we need the
-  guest to send grant memory regions. This parameter is only required when
-  backend is running in Dom0, else this can be skipped if the backend is running
-  in any of the domUs.
+xenstore-write /local/domain/0/backend/$TY/$D/$DEV/frontend /local/domain/$D/device/$TY/$DEV
+xenstore-write /local/domain/0/backend/$TY/$D/$DEV/frontend-id $D
+xenstore-write /local/domain/0/backend/$TY/$D/$DEV/type virtio,device$DEV
+xenstore-write /local/domain/0/backend/$TY/$D/$DEV/base 0x207000000
+xenstore-write /local/domain/0/backend/$TY/$D/$DEV/size $SIZE
+xenstore-chmod -r /local/domain/0/backend/$TY/$D/$DEV r$D
 
-  xen-vhost-frontend currently supports I2C, FS, and GPIO backends. You can add
-  support for more devices by adding a relevant entry in
-  `src/supported_devices.rs` file. You would also need to update the following
-  structure with number and size of virtqueues:
-  https://github.com/vireshk/vhost/blob/main/crates/vhost-user-frontend/src/lib.rs#L185.
+xenstore-write /local/domain/$D/device/$TY/$DEV/backend /local/domain/0/backend/$TY/$D/$DEV
+xenstore-write /local/domain/$D/device/$TY/$DEV/backend-id 0
+xenstore-write /local/domain/$D/device/$TY/$DEV/state 1
+xenstore-write /local/domain/0/backend/$TY/$D/$DEV/state 1
+```
 
-- [vhost-device](https://github.com/vireshk/vhost-device/tree/main)
+## License
 
-  These are Rust based `vhost-user` backends, maintained inside the rust-vmm
-  project. These are truly hypervisor-agnostic.
-
-  Xen grant-mapping work is in progress and isn't upstreamed yet. The necessary
-  changes are updated in Viresh's tree for now.
-
-- [Linux Kernel](https://git.kernel.org/pub/scm/linux/kernel/git/vireshk/linux.git/log/?h=xen/host)
-
-  Though the setup works fine on vanilla kernel, this branch enables the
-  necessary config options to make it all work. The same image can be used for
-  both host and guest kernels. User needs v6.7 or later, as it contains all
-  necessary changes.
-
-  The following kernel config options must be enabled for Xen grant and foreign
-  mappings: CONFIG_XEN_GNTDEV, CONFIG_XEN_GRANT_DEV_ALLOC, CONFIG_XEN_PRIVCMD,
-  CONFIG_XEN_GRANT_DMA_IOMMU, and CONFIG_XEN_VIRTIO.
-
-
-## Test Setup
-
-The following steps lets one test I2C `vhost-device` on Xen.
-
-- Build Xen for aarch64:
-
-  ```
-  $ ./configure --libdir=/usr/lib --build=x86_64-unknown-linux-gnu --host=aarch64-linux-gnu \
-    --disable-docs --disable-golang --disable-ocamltools \
-    --with-system-qemu=/root/qemu/build/i386-softmmu/qemu-system-i386
-  
-  $ make -j9 debball CROSS_COMPILE=aarch64-linux-gnu- XEN_TARGET_ARCH=arm64
-  ```
-
-- Run Xen via Qemu on X86 machine:
-
-  ```
-  $ qemu-system-aarch64 -machine virt,virtualization=on -cpu cortex-a57 -serial mon:stdio \
-    -device virtio-net-pci,netdev=net0 -netdev user,id=net0,hostfwd=tcp::8022-:22 \
-    -drive file=/home/debian-bullseye-arm64.qcow2,index=0,id=hd0,if=none,format=qcow2 \
-    -device virtio-scsi-pci -device scsi-hd,drive=hd0 \
-    -display none -m 8192 -smp 8 -kernel /home/xen/xen \
-    -append "dom0_mem=5G,max:5G dom0_max_vcpus=7 loglvl=all guest_loglvl=all" \
-    -device guest-loader,addr=0x46000000,kernel=/home/Image,bootargs="root=/dev/sda2 console=hvc0 earlyprintk=xen" \
-    -device ds1338,address=0x20
-  ```
-  The `ds1338` entry here is required to create a virtual I2C based RTC device
-  on Dom0.
-
-  This should get Dom0 up and running.
-
-- Build `xen-vhost-frontend` crate:
-
-  ```
-  $ git clone https://github.com/vireshk/xen-vhost-frontend
-  $ cd xen-vhost-frontend
-  $ cargo build --release
-  $ cd ../
-  ```
-
-- Build `vhost-device` crate:
-
-  ```
-  $ git clone https://github.com/rust-vmm/vhost-device
-  $ cd vhost-device
-  $ cargo build --release
-  $ cd ../
-  ```
-
-- Setup I2C based RTC devices on Dom0
-
-  This is required to control the device on Dom0 from the guest.
-
-  ```
-  $ echo ds1338 0x20 > /sys/bus/i2c/devices/i2c-0/new_device
-  $ echo 0-0020 > /sys/bus/i2c/devices/0-0020/driver/unbind
-  ```
-
-- Lets run everything
-
-  First start the I2C backend. This tells the I2C backend to hook up to
-  `/root/i2c.sock0` socket and wait for the master to start transacting. The
-  I2C controller used here on Dom0 is named `90c0000.i2c` (can be read from
-  `/sys/bus/i2c/devices/i2c-0/name`) and `32` here matches the device on I2C bus
-  set in the previous commands (`0x20`).
-
-  ```
-  $ /root/vhost-device/target/release/vhost-device-i2c -s /root/i2c.sock -c 1 -l 90c0000.i2c:32'
-  ```
-
-  Then start xen-vhost-frontend, by providing path of the socket to the master
-  side. This by default will create grant-mapping for the memory regions.
-
-  ```
-  $ /root/xen-vhost-frontend/target/release/xen-vhost-frontend --socket-path /root/'
-  ```
-
-  Now that all the preparations are done, lets start the guest. The guest kernel
-  should have Virtio related config options enabled, along with `i2c-virtio`
-  driver.
-
-  ```
-  $ xl create -c domu.conf
-  ```
-
-  The guest should boot now. Once the guest is up, you can create the I2C based
-  RTC device and use it. Following will create `/dev/rtc0` in the guest, which you
-  can configure with the standard `hwclock` utility.
-
-  ```
-  $ echo ds1338 0x20 > /sys/bus/i2c/devices/i2c-0/new_device
-  ```
-
-## Sample domu.conf
-
-  ```
-  kernel="/root/Image"
-  memory=512
-  vcpus=3
-  command="console=hvc0 earlycon=xenboot"
-  name="domu"
-  virtio = [ "type=virtio,device22, transport=mmio, grant_usage=1" ]
-  ```
-
-  The device type here defines the device to be emulated on the guest. The type
-  value is set with the DT `compatible` string of the device. For example,
-  it is `virtio,device22` for I2C and `virtio,device29` for GPIO.
+`qubes-virtgpu-host` is available under a dual MIT/Apache-2 license.
