@@ -162,7 +162,7 @@ impl Generic {
             };
 
         if self.vu_num_queues > backend_num_queues {
-            eprintln!("vhost-user-device requested too many queues ({}) since the backend only supports {}\n",
+            log::error!("vhost-user-device requested too many queues ({}) since the backend only supports {}\n",
                 self.vu_num_queues, backend_num_queues);
             return Err(Error::BadQueueNum);
         }
@@ -183,7 +183,7 @@ impl Generic {
             VhostUserConfigFlags::WRITABLE,
             config_space.as_slice(),
         ) else {
-            eprintln!("Could not read_config, socket's dead!");
+            log::warn!("Could not read_config, socket's dead!");
             let _ = self.exit_evt.write(1);
             return;
         };
@@ -197,7 +197,7 @@ impl Generic {
             vu.socket_handle()
                 .set_config(offset as u32, VhostUserConfigFlags::WRITABLE, data)
         else {
-            eprintln!("Could not write_config, socket's dead!");
+            log::warn!("Could not write_config, socket's dead!");
             let _ = self.exit_evt.write(1);
             return;
         };
@@ -210,7 +210,7 @@ impl Generic {
         queues: Vec<(usize, Queue, EventFd)>,
     ) -> ActivateResult {
         if queues.len() < MIN_NUM_QUEUES {
-            eprintln!(
+            log::error!(
                 "Number of enabled queues lower than min: {} vs {}",
                 queues.len(),
                 MIN_NUM_QUEUES
@@ -219,7 +219,7 @@ impl Generic {
         }
 
         let kill_evt = EventFd::new(EFD_NONBLOCK).map_err(|e| {
-            eprintln!("failed creating kill EventFd: {}", e);
+            log::error!("failed creating kill EventFd: {}", e);
             ActivateError::BadActivate
         })?;
         self.kill_evt = Some(kill_evt);
@@ -228,7 +228,7 @@ impl Generic {
         let vu = match &self.vu {
             Some(vu) => vu.clone(),
             None => {
-                eprintln!("Missing vhost-user handle");
+                log::error!("Missing vhost-user handle");
                 return Err(ActivateError::BadActivate);
             }
         };
@@ -250,7 +250,7 @@ impl Generic {
         let exit_evt = self.exit_evt.try_clone().unwrap();
         spawn_virtio_thread(&self.name, exit_evt.try_clone().unwrap(), move || {
             if let Err(e) = run_worker(vu, kill_evt) {
-                eprintln!("Error running worker: {:?}", e);
+                log::error!("Error running worker: {:?}", e);
                 let _ = exit_evt.write(1);
             }
         })?;
@@ -261,7 +261,7 @@ impl Generic {
     pub fn reset(&mut self) {
         if let Some(vu) = &self.vu {
             if let Err(e) = vu.lock().unwrap().reset_vhost_user() {
-                eprintln!("Failed to reset vhost-user daemon: {:?}", e);
+                log::error!("Failed to reset vhost-user daemon: {:?}", e);
             }
         }
 
@@ -280,7 +280,7 @@ impl Drop for Generic {
     fn drop(&mut self) {
         if let Some(kill_evt) = self.kill_evt.take() {
             if let Err(e) = kill_evt.write(1) {
-                eprintln!("failed to kill vhost-user device: {:?}", e);
+                log::error!("failed to kill vhost-user device: {:?}", e);
             }
         }
     }

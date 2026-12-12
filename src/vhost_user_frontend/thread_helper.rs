@@ -23,14 +23,14 @@ where
         .spawn(move || {
             std::panic::catch_unwind(AssertUnwindSafe(f))
                 .or_else(|_| {
-                    eprintln!("{} thread panicked", thread_name);
+                    log::error!("{} thread panicked", thread_name);
                     exit_evt.write(1)
                 })
                 .ok();
         })
         .map(|_| ())
         .map_err(|e| {
-            eprintln!("Failed to spawn thread for {}: {}", name, e);
+            log::error!("Failed to spawn thread for {}: {}", name, e);
             ActivateError::ThreadSpawn(e)
         })
 }

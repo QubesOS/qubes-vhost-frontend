@@ -53,7 +53,7 @@ impl XenEventChannel {
     pub fn unbind(&self) {
         for port in &self.ports {
             if self.channel.unbind(*port).is_err() {
-                println!("XenEventChannel: Failed to unbind port: {}", *port);
+                log::error!("XenEventChannel: Failed to unbind port: {}", *port);
             }
         }
     }

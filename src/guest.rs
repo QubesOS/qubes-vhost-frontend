@@ -107,7 +107,7 @@ impl XenGuest {
         self.epoll.add(dev.dead_evt.as_raw_fd())?;
         self.devices.lock().unwrap().push(dev.clone());
 
-        println!("Created device {} / {}", self.fe_domid, dev_id);
+        log::info!("Created device {} / {}", self.fe_domid, dev_id);
         Ok(dev)
     }
 
@@ -115,7 +115,7 @@ impl XenGuest {
         let dev = self.devices.lock().unwrap().remove(dev_id);
 
         if let Some(dev) = dev {
-            println!("Removed device {} / {}", self.fe_domid, dev_id);
+            log::info!("Removed device {} / {}", self.fe_domid, dev_id);
             dev.exit();
         }
     }
@@ -130,7 +130,7 @@ impl XenGuest {
 
         if let Some(dev) = dev {
             self.devices.lock().unwrap().remove(dev.dev_id);
-            println!("Device {} / {} is gone", self.fe_domid, dev.dev_id);
+            log::info!("Device {} / {} is gone", self.fe_domid, dev.dev_id);
             dev.exit_fast();
         }
     }
@@ -159,7 +159,7 @@ impl XenGuest {
                 match dev {
                     Some(dev) => {
                         if let Err(e) = dev.io_event(ioreq) {
-                            println!("guest {}: ioreq failed: {e}", self.fe_domid);
+                            log::error!("guest {}: ioreq failed: {e}", self.fe_domid);
                             ioreq.data = 0;
 
                             if matches!(
@@ -176,8 +176,8 @@ impl XenGuest {
                 }
             }
 
-            IOREQ_TYPE_INVALIDATE => println!("Invalidate Ioreq type is Not implemented"),
-            t => println!("Ioreq type unknown: {}", t),
+            IOREQ_TYPE_INVALIDATE => log::debug!("Invalidate Ioreq type is Not implemented"),
+            t => log::warn!("Ioreq type unknown: {}", t),
         }
 
         // Memory barrier

@@ -12,8 +12,8 @@ use std::{
     },
 };
 
-use lazy_static::lazy_static;
 use crate::vhost_user_frontend::{Generic, VhostUserConfig, VirtioDeviceType};
+use lazy_static::lazy_static;
 use vmm_sys_util::eventfd::{EventFd, EFD_NONBLOCK};
 use xen_bindings::bindings::{
     ioreq, xenbus_state_XenbusStateClosed, xenbus_state_XenbusStateClosing,
@@ -146,9 +146,10 @@ impl XenDevice {
             queue_size: size as u16,
         };
 
-        println!(
+        log::info!(
             "Connecting to {} device backend over {} socket..",
-            dev.name, vu_cfg.socket
+            dev.name,
+            vu_cfg.socket
         );
 
         let dead_evt = EventFd::new(EFD_NONBLOCK).unwrap();

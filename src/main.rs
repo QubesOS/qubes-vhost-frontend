@@ -16,9 +16,16 @@ mod xec;
 mod xfm;
 mod xs;
 
-use std::{io, num::ParseIntError, str, thread::Builder};
+use std::{
+    io::{self, BufWriter, Write},
+    num::ParseIntError,
+    str,
+    sync::mpsc,
+    thread::Builder,
+};
 
 use frontend::XenFrontend;
+use log::error;
 use xs::XsHandle;
 
 pub const BACKEND_PATH: &str = "backend/virtio-mmio";
@@ -69,7 +76,40 @@ pub enum Error {
     EventFdWriteFailed(io::Error),
 }
 
+struct Logger {
+    log_tx: mpsc::Sender<String>,
+}
+
+impl log::Log for Logger {
+    fn enabled(&self, _: &log::Metadata<'_>) -> bool {
+        true
+    }
+
+    fn log(&self, record: &log::Record<'_>) {
+        let msg = format!(
+            "[{}][{}] {}\n",
+            record.level(),
+            record.target(),
+            record.args()
+        );
+        self.log_tx.send(msg).unwrap();
+    }
+
+    fn flush(&self) {}
+}
+
 fn main() -> Result<()> {
+    let (log_tx, log_rx) = mpsc::channel();
+    log::set_boxed_logger(Box::new(Logger { log_tx })).unwrap();
+    log::set_max_level(log::LevelFilter::Info);
+    std::thread::spawn(move || {
+        let mut stderr = BufWriter::new(io::stderr().lock());
+        while let Ok(msg) = log_rx.recv() {
+            write!(stderr, "{}", msg).unwrap();
+            stderr.flush().unwrap();
+        }
+    });
+
     let frontend = XenFrontend::new()?;
     let mut xsh = XsHandle::new_with_epoll()?;
     xsh.create_watch(BACKEND_PATH.to_string(), BACKEND_PATH.to_string())?;
@@ -86,7 +126,7 @@ fn main() -> Result<()> {
                 .spawn(move || {
                     if new {
                         if let Err(e) = f.add_device(fe_domid, dev_id) {
-                            eprintln!("Failed to add device {fe_domid}/{dev_id}: {e}");
+                            error!("Failed to add device {fe_domid}/{dev_id}: {e}");
                         }
                     } else {
                         f.remove_device(fe_domid, dev_id);

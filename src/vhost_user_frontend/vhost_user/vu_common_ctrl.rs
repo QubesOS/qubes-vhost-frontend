@@ -212,7 +212,7 @@ impl VhostUserHandle {
                     sleep(Duration::from_millis(100));
 
                     if now.elapsed().as_secs() >= 60 {
-                        eprintln!(
+                        log::error!(
                             "Failed connecting the backend after trying for 1 minute: {:?}",
                             err
                         );
