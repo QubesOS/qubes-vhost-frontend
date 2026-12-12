@@ -280,7 +280,8 @@ impl XenMmio {
                 }
             }
             VIRTIO_MMIO_QUEUE_NOTIFY => {
-                // This is handled in the Linux kernel now. Nothing to do here.
+                // Handled in the Linux kernel, we bail on these EARLY to avoid racing with ioeventfd handler.
+                log::warn!("unexpected VIRTIO_MMIO_QUEUE_NOTIFY"); // Something's wrong if we reached here
             }
             VIRTIO_MMIO_SHM_SEL => {}
 

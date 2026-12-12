@@ -9,6 +9,7 @@ use std::{
     thread::{Builder, JoinHandle},
 };
 
+use virtio_bindings::virtio_mmio::VIRTIO_MMIO_QUEUE_NOTIFY;
 use vmm_sys_util::eventfd::{EFD_NONBLOCK, EventFd};
 use xen_bindings::bindings::{
     IOREQ_TYPE_COPY, IOREQ_TYPE_INVALIDATE, STATE_IOREQ_INPROCESS, STATE_IOREQ_READY,
@@ -145,6 +146,16 @@ impl XenGuest {
         let ioreq = xfm.ioreq(cpu)?;
         if ioreq.state() != STATE_IOREQ_READY as u8 {
             return Ok(());
+        }
+
+        // Don't even *take* notifications that have kernel ioeventfds, avoid completion race
+        if ioreq.type_ as u32 == IOREQ_TYPE_COPY {
+            let devices = self.devices.lock().unwrap();
+            if let Some(dev) = devices.find(ioreq.addr)
+                && ioreq.addr - dev.addr == VIRTIO_MMIO_QUEUE_NOTIFY as u64
+            {
+                return Ok(());
+            }
         }
 
         // Memory barrier
