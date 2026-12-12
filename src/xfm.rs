@@ -3,7 +3,6 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-use field_offset::offset_of;
 use std::os::raw::c_void;
 use std::ptr;
 use std::slice;
@@ -43,7 +42,7 @@ impl XenForeignMemory {
         }
         .map_err(Error::XenIoctlError)?;
 
-        let offset = offset_of!(shared_iopage => vcpu_ioreq).get_byte_offset();
+        let offset = std::mem::offset_of!(shared_iopage, vcpu_ioreq);
 
         // SAFETY: Safe as offset is within range.
         self.ioreq = unsafe { resource_handle.addr.add(offset) } as *mut ioreq;
