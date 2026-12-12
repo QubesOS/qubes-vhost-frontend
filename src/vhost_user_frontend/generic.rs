@@ -6,6 +6,7 @@
 use std::io;
 use std::os::unix::io::AsRawFd;
 use std::sync::{Arc, Mutex};
+use std::thread::Builder;
 
 use libc::EFD_NONBLOCK;
 use vhost::vhost_user::message::{
@@ -18,10 +19,7 @@ use vmm_sys_util::eventfd::EventFd;
 
 use crate::interrupt::XenInterrupt;
 
-use super::{
-    spawn_virtio_thread, ActivateError, ActivateResult, Error, Result, VhostUserHandle,
-    VirtioDeviceType, GM,
-};
+use super::{ActivateError, ActivateResult, Error, Result, VhostUserHandle, VirtioDeviceType, GM};
 use vm_memory::GuestAddressSpace;
 
 const MIN_NUM_QUEUES: usize = 1;
@@ -239,12 +237,28 @@ impl Generic {
 
         let kill_evt = self.kill_evt.as_ref().unwrap().try_clone().unwrap();
         let exit_evt = self.exit_evt.try_clone().unwrap();
-        spawn_virtio_thread(&self.name, exit_evt.try_clone().unwrap(), move || {
-            if let Err(e) = run_worker(vu, kill_evt) {
-                log::error!("Error running worker: {:?}", e);
-                let _ = exit_evt.write(1);
-            }
-        })?;
+        let panic_evt = exit_evt.try_clone().unwrap();
+        let name = self.name.clone();
+        let err_name = name.clone();
+        Builder::new()
+            .name(name.clone())
+            .spawn(move || {
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    if let Err(e) = run_worker(vu, kill_evt) {
+                        log::error!("Error running worker: {:?}", e);
+                        let _ = exit_evt.write(1);
+                    }
+                }))
+                .or_else(|_| {
+                    log::error!("{} thread panicked", name);
+                    panic_evt.write(1)
+                })
+                .ok();
+            })
+            .map_err(|e| {
+                log::error!("Failed to spawn thread for {}: {}", err_name, e);
+                ActivateError::ThreadSpawn(e)
+            })?;
 
         Ok(())
     }

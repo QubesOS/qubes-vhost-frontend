@@ -7,11 +7,9 @@
 // SPDX-License-Identifier: Apache-2.0 AND BSD-3-Clause
 
 mod generic;
-mod thread_helper;
 mod vhost_user;
 
 pub use self::generic::*;
-pub(crate) use self::thread_helper::*;
 pub use self::vhost_user::*;
 
 use std::fmt;
