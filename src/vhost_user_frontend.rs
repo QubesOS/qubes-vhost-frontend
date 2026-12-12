@@ -13,7 +13,6 @@
 
 use std::convert::TryFrom;
 use std::convert::TryInto;
-use std::fmt;
 use std::io;
 use std::os::unix::io::{AsRawFd, RawFd};
 use std::sync::atomic::Ordering;
@@ -55,94 +54,24 @@ pub enum ActivateError {
 
 pub type ActivateResult = std::result::Result<(), ActivateError>;
 
-// Types taken from linux/virtio_ids.h
-#[derive(Copy, Clone, Debug)]
-#[repr(C)]
-pub enum VirtioDeviceType {
-    Net = 1,
-    Block = 2,
-    Console = 3,
-    Rng = 4,
-    Balloon = 5,
-    Fs9P = 9,
-    Gpu = 16,
-    Input = 18,
-    Vsock = 19,
-    Iommu = 23,
-    Mem = 24,
-    Fs = 26,
-    Pmem = 27,
-    I2c = 34,
-    Watchdog = 35, // Temporary until official number allocated
-    Gpio = 41,
-    Unknown = 0xFF,
+pub struct DeviceInfo {
+    pub name: &'static str,
+    pub id: u32,
+    pub num_queues: usize,
+    pub queue_size: u16,
 }
 
-impl From<&str> for VirtioDeviceType {
-    fn from(t: &str) -> Self {
-        match t {
-            "net" => VirtioDeviceType::Net,
-            "block" => VirtioDeviceType::Block,
-            "console" => VirtioDeviceType::Console,
-            "rng" => VirtioDeviceType::Rng,
-            "balloon" => VirtioDeviceType::Balloon,
-            "fs9p" => VirtioDeviceType::Fs9P,
-            "9p" => VirtioDeviceType::Fs9P,
-            "gpu" => VirtioDeviceType::Gpu,
-            "input" => VirtioDeviceType::Input,
-            "vsock" => VirtioDeviceType::Vsock,
-            "iommu" => VirtioDeviceType::Iommu,
-            "mem" => VirtioDeviceType::Mem,
-            "fs" => VirtioDeviceType::Fs,
-            "pmem" => VirtioDeviceType::Pmem,
-            "i2c" => VirtioDeviceType::I2c,
-            "watchdog" => VirtioDeviceType::Watchdog,
-            "gpio" => VirtioDeviceType::Gpio,
-            _ => VirtioDeviceType::Unknown,
-        }
-    }
-}
-
-impl fmt::Display for VirtioDeviceType {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str(match self {
-            VirtioDeviceType::Net => "net",
-            VirtioDeviceType::Block => "block",
-            VirtioDeviceType::Console => "console",
-            VirtioDeviceType::Rng => "rng",
-            VirtioDeviceType::Balloon => "balloon",
-            VirtioDeviceType::Gpu => "gpu",
-            VirtioDeviceType::Fs9P => "9p",
-            VirtioDeviceType::Input => "input",
-            VirtioDeviceType::Vsock => "vsock",
-            VirtioDeviceType::Iommu => "iommu",
-            VirtioDeviceType::Mem => "mem",
-            VirtioDeviceType::Fs => "fs",
-            VirtioDeviceType::Pmem => "pmem",
-            VirtioDeviceType::I2c => "i2c",
-            VirtioDeviceType::Watchdog => "watchdog",
-            VirtioDeviceType::Gpio => "gpio",
-            VirtioDeviceType::Unknown => "UNKNOWN",
-        })
-    }
-}
-
-impl VirtioDeviceType {
-    // Returns (number, size) of all queues
-    pub fn queue_num_and_size(&self) -> (usize, usize) {
-        match self {
-            VirtioDeviceType::Console => (4, 128),
-            VirtioDeviceType::Rng => (1, 1024),
-            VirtioDeviceType::Gpu => (2, 1024),
-            VirtioDeviceType::Input => (2, 1024),
-            VirtioDeviceType::Vsock => (3, 1024),
-            VirtioDeviceType::Fs => (2, 1024),
-            VirtioDeviceType::I2c => (1, 1024),
-            VirtioDeviceType::Gpio => (2, 256),
-            _ => (0, 0),
-        }
-    }
-}
+// Supported devices: name, virtio device id (linux/virtio_ids.h), queue count/size.
+#[rustfmt::skip]
+pub static SUPPORTED_DEVICES: &[DeviceInfo] = &[
+    DeviceInfo { name: "console", id: 3, num_queues: 4, queue_size: 128 },
+    DeviceInfo { name: "rng", id: 4, num_queues: 1, queue_size: 1024 },
+    DeviceInfo { name: "gpu", id: 16, num_queues: 2, queue_size: 1024 },
+    DeviceInfo { name: "input", id: 18, num_queues: 2, queue_size: 1024 },
+    DeviceInfo { name: "fs", id: 26, num_queues: 2, queue_size: 1024 },
+    DeviceInfo { name: "i2c", id: 34, num_queues: 1, queue_size: 1024 },
+    DeviceInfo { name: "gpio", id: 41, num_queues: 2, queue_size: 256 },
+];
 
 /// Convert an absolute address into an address space (GuestMemory)
 /// to a host pointer and verify that the provided size define a valid
@@ -158,13 +87,6 @@ pub fn get_host_address_range<M: GuestMemoryBackend + ?Sized>(
     } else {
         None
     }
-}
-
-#[derive(Debug, Clone)]
-pub struct VhostUserConfig {
-    pub socket: String,
-    pub num_queues: usize,
-    pub queue_size: u16,
 }
 
 #[derive(Debug)]
@@ -277,17 +199,18 @@ pub struct VhostUserDevice {
 impl VhostUserDevice {
     /// Create a new vhost-user device
     pub fn new(
-        vu_cfg: VhostUserConfig,
+        socket: &str,
+        num_queues: usize,
+        queue_size: u16,
         exit_evt: EventFd,
-        device_type: VirtioDeviceType,
+        device_type: u32,
+        name: &str,
     ) -> Result<VhostUserDevice> {
-        let num_queues = vu_cfg.num_queues;
-
         let now = Instant::now();
 
         // Retry connecting for a full minute
         let fe = loop {
-            match Frontend::connect(&vu_cfg.socket, num_queues as u64) {
+            match Frontend::connect(socket, num_queues as u64) {
                 Ok(vu) => break vu,
                 Err(err) => {
                     sleep(Duration::from_millis(100));
@@ -315,9 +238,9 @@ impl VhostUserDevice {
             kill_evt: None,
             exit_evt,
             device_features,
-            device_type: device_type as u32,
-            queue_sizes: vec![vu_cfg.queue_size; num_queues],
-            name: device_type.to_string(),
+            device_type,
+            queue_sizes: vec![queue_size; num_queues],
+            name: name.to_string(),
         })
     }
 

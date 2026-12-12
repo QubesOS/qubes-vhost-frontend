@@ -12,7 +12,7 @@ use std::{
     },
 };
 
-use crate::vhost_user_frontend::{VhostUserConfig, VhostUserDevice, VirtioDeviceType};
+use crate::vhost_user_frontend::VhostUserDevice;
 use lazy_static::lazy_static;
 use vmm_sys_util::eventfd::{EventFd, EFD_NONBLOCK};
 use xen_bindings::bindings::{
@@ -23,10 +23,7 @@ use xen_bindings::bindings::{
 
 use crate::xec::XenEventChannel;
 
-use super::{
-    guest::XenGuest, interrupt::XenInterrupt, mmio::XenMmio, supported_devices::SUPPORTED_DEVICES,
-    Error, Result, XsHandle,
-};
+use super::{guest::XenGuest, interrupt::XenInterrupt, mmio::XenMmio, Error, Result, XsHandle};
 
 pub const VIRTIO_MMIO_IO_SIZE: u64 = 0x200;
 
@@ -42,16 +39,16 @@ struct DeviceArgs {
 }
 
 struct DeviceInfo {
-    name: &'static str,
+    info: &'static crate::vhost_user_frontend::DeviceInfo,
     compatible: String,
     index: u32,
 }
 
 impl DeviceInfo {
-    fn new(name: &'static str, id: u32) -> Self {
+    fn new(info: &'static crate::vhost_user_frontend::DeviceInfo) -> Self {
         DeviceInfo {
-            name,
-            compatible: format!("virtio,device{}", id),
+            info,
+            compatible: format!("virtio,device{}", info.id),
             index: 0,
         }
     }
@@ -66,8 +63,8 @@ lazy_static! {
     static ref DEVICES: Mutex<HashMap<String, DeviceInfo>> = {
         let mut map = HashMap::new();
 
-        for entry in SUPPORTED_DEVICES.iter() {
-            let dev = DeviceInfo::new(entry.0, entry.1);
+        for entry in crate::vhost_user_frontend::SUPPORTED_DEVICES.iter() {
+            let dev = DeviceInfo::new(entry);
             map.insert(dev.compatible.clone(), dev);
         }
         Mutex::new(map)
@@ -137,24 +134,24 @@ impl XenDevice {
             .get_mut(&compatible)
             .ok_or(Error::XenDevNotSupported(compatible))?;
 
-        let device_type = VirtioDeviceType::from(dev.name);
-        let (num, size) = device_type.queue_num_and_size();
-
-        let vu_cfg = VhostUserConfig {
-            socket: DEVICE_ARGS.socket_path.to_owned() + dev.name + ".sock" + &dev.index(),
-            num_queues: num,
-            queue_size: size as u16,
-        };
+        let socket = DEVICE_ARGS.socket_path.to_owned() + dev.info.name + ".sock" + &dev.index();
 
         log::info!(
             "Connecting to {} device backend over {} socket..",
-            dev.name,
-            vu_cfg.socket
+            dev.info.name,
+            socket
         );
 
         let dead_evt = EventFd::new(EFD_NONBLOCK).unwrap();
-        let gdev = VhostUserDevice::new(vu_cfg, dead_evt.try_clone().unwrap(), device_type)
-            .map_err(Error::VhostFrontendError)?;
+        let gdev = VhostUserDevice::new(
+            &socket,
+            dev.info.num_queues,
+            dev.info.queue_size,
+            dead_evt.try_clone().unwrap(),
+            dev.info.id,
+            dev.info.name,
+        )
+        .map_err(Error::VhostFrontendError)?;
 
         let mmio = XenMmio::new(&gdev, guest.clone(), addr, DEVICE_ARGS.foreign_mapping)?;
 
