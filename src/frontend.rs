@@ -29,7 +29,10 @@ impl FrontendGuests {
     }
 
     fn remove_empty_guest(&mut self, fe_domid: u16) -> Option<Arc<XenGuest>> {
-        let pos = self.0.iter().position(|g| g.fe_domid == fe_domid && g.is_empty())?;
+        let pos = self
+            .0
+            .iter()
+            .position(|g| g.fe_domid == fe_domid && g.is_empty())?;
         Some(self.0.remove(pos))
     }
 

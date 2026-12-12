@@ -45,7 +45,6 @@ impl XenForeignMemory {
 
         let offset = offset_of!(shared_iopage => vcpu_ioreq).get_byte_offset();
 
-
         // SAFETY: Safe as offset is within range.
         self.ioreq = unsafe { resource_handle.addr.add(offset) } as *mut ioreq;
         self.res = Some(resource_handle);
