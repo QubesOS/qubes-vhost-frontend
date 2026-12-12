@@ -8,7 +8,7 @@ use std::{
     thread::{self, JoinHandle},
 };
 
-use super::{device::XenDevice, guest::XenGuest, Result};
+use super::{Result, device::XenDevice, guest::XenGuest};
 
 #[derive(Default)]
 struct FrontendGuests(Vec<Arc<XenGuest>>);

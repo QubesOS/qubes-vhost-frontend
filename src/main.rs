@@ -17,8 +17,6 @@ mod xs;
 
 use std::{
     io::{self, BufWriter, Write},
-    num::ParseIntError,
-    str,
     sync::mpsc,
     thread::Builder,
 };
@@ -47,32 +45,16 @@ pub enum Error {
     InvalidMmioDir(u8),
     #[error("Device not supported: {0:}")]
     XenDevNotSupported(String),
-    #[error("Xen foreign memory failure")]
-    XenForeignMemoryFailure,
-    #[error("Xen foreign memory failure: {0:?}")]
-    XenIoctlError(io::Error),
-    #[error("Vhost user frontend error")]
-    VhostFrontendError(vhost_user_frontend::Error),
-    #[error("Vhost user frontend activate error")]
-    VhostFrontendActivateError(vhost_user_frontend::ActivateError),
-    #[error("Invalid String: {0:?}")]
-    InvalidString(str::Utf8Error),
-    #[error("Failed while parsing to integer: {0:?}")]
-    ParseFailure(ParseIntError),
-    #[error("Failed to create epoll context: {0:?}")]
-    EpollCreateFd(io::Error),
-    #[error("Failed to open XS file")]
-    FileOpenFailed,
-    #[error("Failed to add event to epoll: {0:?}")]
-    RegisterExitEvent(io::Error),
-    #[error("Failed while waiting on epoll: {0:?}")]
-    EpollWait(io::Error),
+    #[error(transparent)]
+    Io(#[from] io::Error),
+    #[error(transparent)]
+    VhostUser(#[from] vhost_user_frontend::Error),
+    #[error(transparent)]
+    Parse(#[from] std::num::ParseIntError),
     #[error("Xen Bus Invalid State")]
     XBInvalidState,
     #[error("Timed out waiting for Xen Bus state")]
     XBStateTimeout,
-    #[error("Failed to kick backend: {0:?}")]
-    EventFdWriteFailed(io::Error),
     #[error("Expected virtqueue state to be zero, but got: desc:{desc} avail:{avail} used:{used}")]
     UnexpectedVqInitState { desc: u64, avail: u64, used: u64 },
 }

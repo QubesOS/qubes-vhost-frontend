@@ -7,10 +7,10 @@ use std::os::raw::c_void;
 use std::ptr;
 use std::slice;
 
-use super::{Error, Result};
-use xen_bindings::bindings::{ioreq, ioservid_t, shared_iopage, XENMEM_resource_ioreq_server};
+use super::Result;
+use xen_bindings::bindings::{XENMEM_resource_ioreq_server, ioreq, ioservid_t, shared_iopage};
 use xen_ioctls::{
-    xenforeignmemory_map_resource, xenforeignmemory_unmap_resource, XenForeignMemoryResourceHandle,
+    XenForeignMemoryResourceHandle, xenforeignmemory_map_resource, xenforeignmemory_unmap_resource,
 };
 
 pub struct XenForeignMemory {
@@ -39,8 +39,7 @@ impl XenForeignMemory {
                 libc::PROT_READ | libc::PROT_WRITE,
                 0,
             )
-        }
-        .map_err(Error::XenIoctlError)?;
+        }?;
 
         let offset = std::mem::offset_of!(shared_iopage, vcpu_ioreq);
 
@@ -52,7 +51,7 @@ impl XenForeignMemory {
 
     fn unmap_resource(&mut self) -> Result<()> {
         if let Some(res) = &self.res {
-            unsafe { xenforeignmemory_unmap_resource(res) }.map_err(Error::XenIoctlError)?;
+            unsafe { xenforeignmemory_unmap_resource(res) }?;
             self.res = None;
         }
 

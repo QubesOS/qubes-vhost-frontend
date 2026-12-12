@@ -5,22 +5,20 @@
 
 use vmm_sys_util::epoll::{ControlOperation, Epoll, EpollEvent, EventSet};
 
-use super::{Error, Result};
+use super::Result;
 
 pub struct XenEpoll(Epoll);
 
 impl XenEpoll {
     pub fn new(fds: Vec<i32>) -> Result<Self> {
-        let epoll = Epoll::new().map_err(Error::EpollCreateFd)?;
+        let epoll = Epoll::new()?;
 
         for fd in fds {
-            epoll
-                .ctl(
-                    ControlOperation::Add,
-                    fd,
-                    EpollEvent::new(EventSet::IN, fd as u64),
-                )
-                .map_err(Error::RegisterExitEvent)?;
+            epoll.ctl(
+                ControlOperation::Add,
+                fd,
+                EpollEvent::new(EventSet::IN, fd as u64),
+            )?;
         }
 
         Ok(Self(epoll))
@@ -44,7 +42,7 @@ impl XenEpoll {
                     // be considered as a regular error. Instead it is more
                     // appropriate to retry, by calling into epoll_wait().
                     if e.kind() != std::io::ErrorKind::Interrupted {
-                        return Err(Error::EpollWait(e));
+                        return Err(e.into());
                     }
                 }
             }
@@ -59,7 +57,7 @@ impl XenEpoll {
                 Ok(n) => return Ok(n > 0),
                 Err(e) => {
                     if e.kind() != std::io::ErrorKind::Interrupted {
-                        return Err(Error::EpollWait(e));
+                        return Err(e.into());
                     }
                 }
             }
@@ -67,12 +65,10 @@ impl XenEpoll {
     }
 
     pub fn add(&self, fd: i32) -> Result<()> {
-        self.0
-            .ctl(
-                ControlOperation::Add,
-                fd,
-                EpollEvent::new(EventSet::IN, fd as u64),
-            )
-            .map_err(Error::RegisterExitEvent)
+        Ok(self.0.ctl(
+            ControlOperation::Add,
+            fd,
+            EpollEvent::new(EventSet::IN, fd as u64),
+        )?)
     }
 }

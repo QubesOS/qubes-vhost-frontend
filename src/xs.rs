@@ -8,7 +8,7 @@ use std::str;
 use xen_bindings::bindings::{xs_watch_type, xs_watch_type_XS_WATCH_PATH};
 use xen_store::XenStoreHandle;
 
-use super::{epoll::XenEpoll, Error, Result, BACKEND_PATH};
+use super::{BACKEND_PATH, Error, Result, epoll::XenEpoll};
 
 use xen_bindings::bindings::{
     xenbus_state_XenbusStateClosed, xenbus_state_XenbusStateClosing,
@@ -25,7 +25,7 @@ const WAIT_STATE_TIMEOUT_MS: i32 = 10_000;
 impl XsHandle {
     pub fn new() -> Result<Self> {
         Ok(Self {
-            handle: XenStoreHandle::new().map_err(Error::XenIoctlError)?,
+            handle: XenStoreHandle::new()?,
             epoll: None,
         })
     }
@@ -38,35 +38,33 @@ impl XsHandle {
     }
 
     pub fn read_str(&self, base: &str, node: &str) -> Result<String> {
-        self.handle
-            .read_str(format!("{}/{}", base, node).as_str())
-            .map_err(Error::XenIoctlError)
+        Ok(self
+            .handle
+            .read_str(format!("{}/{}", base, node).as_str())?)
     }
 
     fn write_str(&self, base: &str, node: &str, val: &str) -> Result<()> {
-        self.handle
-            .write_str(format!("{}/{}", base, node).as_str(), val)
-            .map_err(Error::XenIoctlError)
+        Ok(self
+            .handle
+            .write_str(format!("{}/{}", base, node).as_str(), val)?)
     }
 
     pub fn read_int(&self, base: &str, node: &str) -> Result<u32> {
         let res = self.read_str(base, node)?;
 
-        match res.strip_prefix("0x") {
-            Some(x) => u32::from_str_radix(x, 16),
-            None => res.parse::<u32>(),
-        }
-        .map_err(Error::ParseFailure)
+        Ok(match res.strip_prefix("0x") {
+            Some(x) => u32::from_str_radix(x, 16)?,
+            None => res.parse::<u32>()?,
+        })
     }
 
     pub fn read_int64(&self, base: &str, node: &str) -> Result<u64> {
         let res = self.read_str(base, node)?;
 
-        match res.strip_prefix("0x") {
-            Some(x) => u64::from_str_radix(x, 16),
-            None => res.parse::<u64>(),
-        }
-        .map_err(Error::ParseFailure)
+        Ok(match res.strip_prefix("0x") {
+            Some(x) => u64::from_str_radix(x, 16)?,
+            None => res.parse::<u64>()?,
+        })
     }
 
     pub fn write_int(&self, base: &str, node: &str, val: u32) -> Result<()> {
@@ -76,7 +74,7 @@ impl XsHandle {
     }
 
     pub fn fileno(&self) -> Result<i32> {
-        self.handle.fileno().map_err(Error::XenIoctlError)
+        Ok(self.handle.fileno()?)
     }
 
     pub fn wait_state(&self, base: &str, state: u32) -> Result<u32> {
@@ -102,13 +100,11 @@ impl XsHandle {
     }
 
     pub fn create_watch(&mut self, path: String, token: String) -> Result<()> {
-        self.handle
-            .create_watch(path.as_str(), token.as_str())
-            .map_err(Error::XenIoctlError)
+        Ok(self.handle.create_watch(path.as_str(), token.as_str())?)
     }
 
     pub fn read_watch(&self, index: xs_watch_type) -> Result<String> {
-        self.handle.read_watch(index).map_err(Error::XenIoctlError)
+        Ok(self.handle.read_watch(index)?)
     }
 
     pub fn read_path(&self) -> Result<String> {
@@ -139,8 +135,8 @@ impl XsHandle {
 
             // Only parse events where path matches "BACKEND_PATH/<Guest Num>/<Device Num>"
             if list.len() == 4 {
-                let dev_id = list[3].parse::<u32>().map_err(Error::ParseFailure)?;
-                let fe_domid = list[2].parse::<u16>().map_err(Error::ParseFailure)?;
+                let dev_id = list[3].parse::<u32>()?;
+                let fe_domid = list[2].parse::<u16>()?;
 
                 let new = matches!(
                     self.read_str(BACKEND_PATH, format!("{}/{}", fe_domid, dev_id).as_str()),

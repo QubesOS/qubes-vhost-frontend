@@ -5,7 +5,7 @@
 
 use std::os::fd::AsRawFd;
 
-use super::{xfm::XenForeignMemory, Error, Result};
+use super::{Result, xfm::XenForeignMemory};
 use vmm_sys_util::eventfd::EventFd;
 use xen_ioctls::XenEventChannelHandle;
 
@@ -16,7 +16,7 @@ pub struct XenEventChannel {
 
 impl XenEventChannel {
     pub fn new() -> Result<Self> {
-        let channel = XenEventChannelHandle::new().map_err(Error::XenIoctlError)?;
+        let channel = XenEventChannelHandle::new()?;
 
         Ok(Self {
             channel,
@@ -29,10 +29,7 @@ impl XenEventChannel {
     }
 
     pub fn just_bind(&mut self, domid: u16, remote_port: u32) -> Result<u32> {
-        let x = self
-            .channel
-            .bind_interdomain(domid as u32, remote_port)
-            .map_err(Error::XenIoctlError)?;
+        let x = self.channel.bind_interdomain(domid as u32, remote_port)?;
         self.ports.push(x);
         Ok(x)
     }
@@ -43,8 +40,7 @@ impl XenEventChannel {
 
             self.ports.push(
                 self.channel
-                    .bind_interdomain(domid as u32, ioreq.vp_eport)
-                    .map_err(Error::XenIoctlError)?,
+                    .bind_interdomain(domid as u32, ioreq.vp_eport)?,
             );
         }
         Ok(())
@@ -59,28 +55,26 @@ impl XenEventChannel {
     }
 
     pub fn fd(&self) -> Result<u32> {
-        Ok(self.channel.fd().map_err(Error::XenIoctlError)? as u32)
+        Ok(self.channel.fd()? as u32)
     }
 
     pub fn pending(&mut self) -> Result<(u32, u32)> {
-        let port = self.channel.pending().map_err(Error::XenIoctlError)?;
+        let port = self.channel.pending()?;
         let cpu = self.ports.iter().position(|&x| x == port).unwrap();
         Ok((port, cpu as u32))
     }
 
     pub fn unmask(&mut self, port: u32) -> Result<()> {
-        self.channel.unmask(port).map_err(Error::XenIoctlError)
+        Ok(self.channel.unmask(port)?)
     }
 
     pub fn notify(&self, port: u32) -> Result<()> {
-        self.channel.notify(port).map_err(Error::XenIoctlError)?;
+        self.channel.notify(port)?;
         Ok(())
     }
 
     pub fn assign_eventfd(&mut self, port: u32, fd: &EventFd) -> Result<()> {
-        self.channel
-            .assign_eventfd(port, fd.as_raw_fd())
-            .map_err(Error::XenIoctlError)
+        Ok(self.channel.assign_eventfd(port, fd.as_raw_fd())?)
     }
 }
 

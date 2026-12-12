@@ -238,14 +238,10 @@ impl XenMmio {
                 } else {
                     // Guest sends feature sel 1 first, followed by 0. Once that is done, lets
                     // negotiate features.
-                    dev.gdev
-                        .lock()
-                        .unwrap()
-                        .negotiate_features(
-                            self.driver_features,
-                            VhostUserProtocolFeatures::XEN_MMAP,
-                        )
-                        .map_err(Error::VhostFrontendError)?;
+                    dev.gdev.lock().unwrap().negotiate_features(
+                        self.driver_features,
+                        VhostUserProtocolFeatures::XEN_MMAP,
+                    )?;
                 }
             }
             VIRTIO_MMIO_QUEUE_READY => {
@@ -417,14 +413,12 @@ impl XenMmio {
         // Map rest of the memory, now that all the queues are mapped.
         self.map_grant_remaining_regions(domid)?;
 
-        let res = dev
-            .gdev
-            .lock()
-            .unwrap()
-            .activate(self.mem(), dev.interrupt(), self.queues.drain(..).collect())
-            .map_err(Error::VhostFrontendActivateError);
-
-        res
+        dev.gdev.lock().unwrap().activate(
+            self.mem(),
+            dev.interrupt(),
+            self.queues.drain(..).collect(),
+        )?;
+        Ok(())
     }
 
     pub fn io_event(&mut self, ioreq: &mut ioreq, dev: &XenDevice) -> Result<()> {

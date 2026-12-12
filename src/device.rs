@@ -4,12 +4,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
     Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
 };
 
-use crate::vhost_user_frontend::{VhostUserDevice, SUPPORTED_DEVICES};
-use vmm_sys_util::eventfd::{EventFd, EFD_NONBLOCK};
+use crate::vhost_user_frontend::{SUPPORTED_DEVICES, VhostUserDevice};
+use vmm_sys_util::eventfd::{EFD_NONBLOCK, EventFd};
 use xen_bindings::bindings::{
     ioreq, xenbus_state_XenbusStateClosed, xenbus_state_XenbusStateClosing,
     xenbus_state_XenbusStateConnected, xenbus_state_XenbusStateInitWait,
@@ -18,7 +18,7 @@ use xen_bindings::bindings::{
 
 use crate::xec::XenEventChannel;
 
-use super::{guest::XenGuest, interrupt::XenInterrupt, mmio::XenMmio, Error, Result, XsHandle};
+use super::{Error, Result, XsHandle, guest::XenGuest, interrupt::XenInterrupt, mmio::XenMmio};
 
 pub const VIRTIO_MMIO_IO_SIZE: u64 = 0x200;
 
@@ -107,8 +107,7 @@ impl XenDevice {
             dead_evt.try_clone().unwrap(),
             dev.id,
             dev.name,
-        )
-        .map_err(Error::VhostFrontendError)?;
+        )?;
 
         let mmio = XenMmio::new(&gdev, guest.clone(), addr)?;
 

@@ -5,9 +5,9 @@
 
 use vmm_sys_util::eventfd::EventFd;
 
-use super::{Error, Result};
+use super::Result;
 use xen_bindings::bindings::ioreq;
-use xen_ioctls::{XenDeviceModelHandle, HVM_IOREQSRV_BUFIOREQ_OFF};
+use xen_ioctls::{HVM_IOREQSRV_BUFIOREQ_OFF, XenDeviceModelHandle};
 
 pub struct XenDeviceModel {
     xdmh: XenDeviceModelHandle,
@@ -18,7 +18,7 @@ pub struct XenDeviceModel {
 
 impl XenDeviceModel {
     pub fn new(domid: u16) -> Result<Self> {
-        let xdmh = XenDeviceModelHandle::new().map_err(Error::XenIoctlError)?;
+        let xdmh = XenDeviceModelHandle::new()?;
 
         // Create the domain struct earlier so Drop can be called in case of errors.
         let mut xdm = Self {
@@ -28,7 +28,7 @@ impl XenDeviceModel {
             vcpus: 0,
         };
 
-        xdm.vcpus = xdm.xdmh.nr_vcpus(domid).map_err(Error::XenIoctlError)?;
+        xdm.vcpus = xdm.xdmh.nr_vcpus(domid)?;
 
         Ok(xdm)
     }
@@ -44,8 +44,7 @@ impl XenDeviceModel {
     pub fn create_ioreq_server(&mut self) -> Result<()> {
         self.id = Some(
             self.xdmh
-                .create_ioreq_server(self.domid, HVM_IOREQSRV_BUFIOREQ_OFF)
-                .map_err(Error::XenIoctlError)?,
+                .create_ioreq_server(self.domid, HVM_IOREQSRV_BUFIOREQ_OFF)?,
         );
 
         Ok(())
@@ -53,34 +52,35 @@ impl XenDeviceModel {
 
     fn destroy_ioreq_server(&mut self) -> Result<()> {
         if let Some(id) = self.id.take() {
-            self.xdmh
-                .destroy_ioreq_server(self.domid, id)
-                .map_err(Error::XenIoctlError)
-        } else {
-            Ok(())
+            self.xdmh.destroy_ioreq_server(self.domid, id)?;
         }
+        Ok(())
     }
 
     pub fn set_ioreq_server_state(&self, enabled: i32) -> Result<()> {
-        self.xdmh
-            .set_ioreq_server_state(self.domid, self.ioserver_id(), enabled)
-            .map_err(Error::XenIoctlError)
+        Ok(self
+            .xdmh
+            .set_ioreq_server_state(self.domid, self.ioserver_id(), enabled)?)
     }
 
     pub fn map_io_range_to_ioreq_server(&mut self, start: u64, size: u64) -> Result<()> {
         let end = start + size - 1;
 
-        self.xdmh
-            .map_io_range_to_ioreq_server(self.domid, self.ioserver_id(), 1, start, end)
-            .map_err(Error::XenIoctlError)
+        Ok(self
+            .xdmh
+            .map_io_range_to_ioreq_server(self.domid, self.ioserver_id(), 1, start, end)?)
     }
 
     pub fn ummap_io_range_from_ioreq_server(&self, start: u64, size: u64) -> Result<()> {
         let end = start + size - 1;
 
-        self.xdmh
-            .unmap_io_range_from_ioreq_server(self.domid, self.ioserver_id(), 1, start, end)
-            .map_err(Error::XenIoctlError)
+        Ok(self.xdmh.unmap_io_range_from_ioreq_server(
+            self.domid,
+            self.ioserver_id(),
+            1,
+            start,
+            end,
+        )?)
     }
 
     pub fn set_ioeventfd(
@@ -94,12 +94,12 @@ impl XenDeviceModel {
     ) -> Result<()> {
         if set {
             self.xdmh
-                .set_ioeventfd(kick, ioreq, ports, addr, 4, vq, self.vcpus, self.domid)
+                .set_ioeventfd(kick, ioreq, ports, addr, 4, vq, self.vcpus, self.domid)?;
         } else {
             self.xdmh
-                .clear_ioeventfd(kick, ioreq, ports, addr, 4, vq, self.vcpus, self.domid)
+                .clear_ioeventfd(kick, ioreq, ports, addr, 4, vq, self.vcpus, self.domid)?;
         }
-        .map_err(Error::XenIoctlError)
+        Ok(())
     }
 }
 

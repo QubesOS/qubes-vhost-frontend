@@ -14,9 +14,9 @@
 use std::convert::TryInto;
 use std::io;
 use std::os::unix::io::{AsRawFd, RawFd};
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
-use std::thread::{sleep, Builder};
+use std::sync::atomic::Ordering;
+use std::thread::{Builder, sleep};
 use std::time::{Duration, Instant};
 
 use libc::EFD_NONBLOCK;
@@ -25,12 +25,10 @@ use vhost::vhost_user::message::{
 };
 use vhost::vhost_user::{Frontend, VhostUserFrontend};
 use vhost::{Error as VhostError, VhostBackend, VhostUserMemoryRegionInfo, VringConfigData};
-use virtio_queue::{desc::RawDescriptor, Error as QueueError, Queue, QueueT};
+use virtio_queue::{Error as QueueError, Queue, QueueT, desc::RawDescriptor};
 use vm_memory::GuestAddressSpace;
 use vm_memory::GuestMemoryAtomic;
-use vm_memory::{
-    bitmap::AtomicBitmap, GuestAddress, GuestMemoryBackend, GuestRegionCollectionError as MmapError,
-};
+use vm_memory::{GuestAddress, GuestMemoryBackend, bitmap::AtomicBitmap};
 use vmm_sys_util::epoll::{ControlOperation, Epoll, EpollEvent, EventSet};
 use vmm_sys_util::eventfd::EventFd;
 
@@ -41,17 +39,6 @@ pub type GuestRegion = vm_memory::GuestRegionMmap<AtomicBitmap>;
 
 /// An alias for `GuestMemoryAtomic<GuestRegionCollection>` to simplify code.
 type GM = GuestMemoryAtomic<GuestRegionCollection>;
-
-#[derive(Debug)]
-pub enum ActivateError {
-    BadActivate,
-    // Failed to spawn thread
-    ThreadSpawn(std::io::Error),
-    /// Failed to setup vhost-user daemon.
-    VhostUserSetup(Error),
-}
-
-pub type ActivateResult = std::result::Result<(), ActivateError>;
 
 pub struct DeviceInfo {
     pub name: &'static str,
@@ -88,50 +75,36 @@ pub fn get_host_address_range<M: GuestMemoryBackend + ?Sized>(
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum Error {
+    /// Failed to spawn the worker thread.
+    #[error("Failed to spawn thread: {0}")]
+    ThreadSpawn(io::Error),
     /// Invalid available address.
+    #[error("Invalid available address")]
     AvailAddress,
-    /// Queue number  is not correct
+    /// Queue number is not correct.
+    #[error("Invalid queue number")]
     BadQueueNum,
-    /// Invalid descriptor table address.
-    DescriptorTableAddress,
-    /// Connection to socket failed.
+    /// Connection to socket failed after retry timeout.
+    #[error("Failed to connect to the backend")]
     VhostUserConnect,
-    /// Get features failed.
-    VhostUserGetFeatures(VhostError),
-    /// Get queue max number failed.
-    VhostUserGetQueueMaxNum(VhostError),
-    /// Get protocol features failed.
-    VhostUserGetProtocolFeatures(VhostError),
-    /// Get vring base failed.
-    VhostUserGetVringBase(VhostError),
-    /// Set owner failed.
-    VhostUserSetOwner(VhostError),
-    /// Set features failed.
-    VhostUserSetFeatures(VhostError),
-    /// Set protocol features failed.
-    VhostUserSetProtocolFeatures(VhostError),
-    /// Set mem table failed.
-    VhostUserSetMemTable(VhostError),
-    /// Set vring num failed.
-    VhostUserSetVringNum(VhostError),
-    /// Set vring addr failed.
-    VhostUserSetVringAddr(VhostError),
-    /// Set vring base failed.
-    VhostUserSetVringBase(VhostError),
-    /// Set vring call failed.
-    VhostUserSetVringCall(VhostError),
-    /// Set vring kick failed.
-    VhostUserSetVringKick(VhostError),
-    /// Set vring enable failed.
-    VhostUserSetVringEnable(VhostError),
-    /// Invalid memory region.
-    VhostUserMemoryRegion(MmapError),
+    /// Invalid descriptor table address.
+    #[error("Invalid descriptor table address")]
+    DescriptorTableAddress,
     /// Invalid used address.
+    #[error("Invalid used address")]
     UsedAddress,
-    /// Failed getting the available index.
-    GetAvailableIndex(QueueError),
+    /// Invalid guest memory region.
+    #[error("Invalid guest memory region")]
+    BadMemoryRegion,
+    /// Empty or wrong queue count supplied at activation.
+    #[error("Invalid activation")]
+    BadActivate,
+    #[error(transparent)]
+    Vhost(VhostError),
+    #[error(transparent)]
+    Queue(QueueError),
 }
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -226,7 +199,7 @@ impl VhostUserDevice {
         };
 
         let sock_fd = fe.as_raw_fd();
-        let device_features = fe.get_features().map_err(Error::VhostUserGetFeatures)?;
+        let device_features = fe.get_features().map_err(Error::Vhost)?;
 
         Ok(VhostUserDevice {
             fe,
@@ -276,28 +249,23 @@ impl VhostUserDevice {
         let avail_features = avail_features | VhostUserVirtioFeatures::PROTOCOL_FEATURES.bits();
 
         // Set vhost-user owner.
-        self.fe.set_owner().map_err(Error::VhostUserSetOwner)?;
+        self.fe.set_owner().map_err(Error::Vhost)?;
 
         // Get features from backend, do negotiation to get a feature collection which
         // both VMM and backend support.
-        let backend_features = self
-            .fe
-            .get_features()
-            .map_err(Error::VhostUserGetFeatures)?;
+        let backend_features = self.fe.get_features().map_err(Error::Vhost)?;
         let acked_features = avail_features & backend_features;
 
         let acked_protocol_features =
             if acked_features & VhostUserVirtioFeatures::PROTOCOL_FEATURES.bits() != 0 {
-                let backend_protocol_features = self
-                    .fe
-                    .get_protocol_features()
-                    .map_err(Error::VhostUserGetProtocolFeatures)?;
+                let backend_protocol_features =
+                    self.fe.get_protocol_features().map_err(Error::Vhost)?;
 
                 let acked_protocol_features = avail_protocol_features & backend_protocol_features;
 
                 self.fe
                     .set_protocol_features(acked_protocol_features)
-                    .map_err(Error::VhostUserSetProtocolFeatures)?;
+                    .map_err(Error::Vhost)?;
 
                 acked_protocol_features
             } else {
@@ -312,16 +280,17 @@ impl VhostUserDevice {
 
         let backend_num_queues =
             if acked_protocol_features.bits() & VhostUserProtocolFeatures::MQ.bits() != 0 {
-                self.fe
-                    .get_queue_num()
-                    .map_err(Error::VhostUserGetQueueMaxNum)? as usize
+                self.fe.get_queue_num().map_err(Error::Vhost)? as usize
             } else {
                 MIN_NUM_QUEUES
             };
 
         if self.vu_num_queues > backend_num_queues {
-            log::error!("vhost-user-device requested too many queues ({}) since the backend only supports {}\n",
-                self.vu_num_queues, backend_num_queues);
+            log::error!(
+                "vhost-user-device requested too many queues ({}) since the backend only supports {}\n",
+                self.vu_num_queues,
+                backend_num_queues
+            );
             return Err(Error::BadQueueNum);
         }
 
@@ -362,13 +331,13 @@ impl VhostUserDevice {
         let mut regions = Vec::new();
         for region in mem.iter() {
             let info = VhostUserMemoryRegionInfo::from_guest_region(region)
-                .map_err(|_| Error::VhostUserMemoryRegion(MmapError::NoMemoryRegion))?;
+                .map_err(|_| Error::BadMemoryRegion)?;
             regions.push(info);
         }
 
         self.fe
             .set_mem_table(regions.as_slice())
-            .map_err(Error::VhostUserSetMemTable)?;
+            .map_err(Error::Vhost)?;
 
         Ok(())
     }
@@ -380,9 +349,7 @@ impl VhostUserDevice {
         virtio_interrupt: &Arc<XenInterrupt>,
         acked_features: u64,
     ) -> Result<()> {
-        self.fe
-            .set_features(acked_features)
-            .map_err(Error::VhostUserSetFeatures)?;
+        self.fe.set_features(acked_features).map_err(Error::Vhost)?;
 
         // Let's first provide the memory table to the backend.
         self.update_mem_table(mem)?;
@@ -393,7 +360,7 @@ impl VhostUserDevice {
         for (queue_index, queue, _) in queues.iter() {
             self.fe
                 .set_vring_num(*queue_index, queue.size())
-                .map_err(Error::VhostUserSetVringNum)?;
+                .map_err(Error::Vhost)?;
         }
 
         for (queue_index, queue, queue_evt) in queues.iter() {
@@ -430,26 +397,26 @@ impl VhostUserDevice {
 
             self.fe
                 .set_vring_addr(*queue_index, &config_data)
-                .map_err(Error::VhostUserSetVringAddr)?;
+                .map_err(Error::Vhost)?;
             self.fe
                 .set_vring_base(
                     *queue_index,
                     queue
                         .avail_idx(mem, Ordering::Acquire)
-                        .map_err(Error::GetAvailableIndex)?
+                        .map_err(Error::Queue)?
                         .0,
                 )
-                .map_err(Error::VhostUserSetVringBase)?;
+                .map_err(Error::Vhost)?;
 
             if let Some(eventfd) = virtio_interrupt.notifier() {
                 self.fe
                     .set_vring_call(*queue_index, &eventfd)
-                    .map_err(Error::VhostUserSetVringCall)?;
+                    .map_err(Error::Vhost)?;
             }
 
             self.fe
                 .set_vring_kick(*queue_index, queue_evt)
-                .map_err(Error::VhostUserSetVringKick)?;
+                .map_err(Error::Vhost)?;
 
             self.queue_indexes.push(*queue_index);
         }
@@ -457,7 +424,7 @@ impl VhostUserDevice {
         for queue_index in self.queue_indexes.clone() {
             self.fe
                 .set_vring_enable(queue_index, true)
-                .map_err(Error::VhostUserSetVringEnable)?;
+                .map_err(Error::Vhost)?;
         }
 
         Ok(())
@@ -468,24 +435,23 @@ impl VhostUserDevice {
         mem: GM,
         interrupt: Arc<XenInterrupt>,
         queues: Vec<(usize, Queue, EventFd)>,
-    ) -> ActivateResult {
+    ) -> Result<()> {
         if queues.len() < MIN_NUM_QUEUES {
             log::error!(
                 "Number of enabled queues lower than min: {} vs {}",
                 queues.len(),
                 MIN_NUM_QUEUES
             );
-            return Err(ActivateError::BadActivate);
+            return Err(Error::BadActivate);
         }
 
         let kill_evt = EventFd::new(EFD_NONBLOCK).map_err(|e| {
             log::error!("failed creating kill EventFd: {}", e);
-            ActivateError::BadActivate
+            Error::BadActivate
         })?;
         self.kill_evt = Some(kill_evt);
 
-        self.setup_vhost_user(&mem.memory(), queues, &interrupt, self.acked_features)
-            .map_err(ActivateError::VhostUserSetup)?;
+        self.setup_vhost_user(&mem.memory(), queues, &interrupt, self.acked_features)?;
 
         let kill_evt = self.kill_evt.as_ref().unwrap().try_clone().unwrap();
         let exit_evt = self.exit_evt.try_clone().unwrap();
@@ -510,7 +476,7 @@ impl VhostUserDevice {
             })
             .map_err(|e| {
                 log::error!("Failed to spawn thread for {}: {}", err_name, e);
-                ActivateError::ThreadSpawn(e)
+                Error::ThreadSpawn(e)
             })?;
 
         Ok(())
@@ -520,11 +486,9 @@ impl VhostUserDevice {
         for queue_index in self.queue_indexes.drain(..) {
             self.fe
                 .set_vring_enable(queue_index, false)
-                .map_err(Error::VhostUserSetVringEnable)?;
+                .map_err(Error::Vhost)?;
 
-            self.fe
-                .get_vring_base(queue_index)
-                .map_err(Error::VhostUserGetVringBase)?;
+            self.fe.get_vring_base(queue_index).map_err(Error::Vhost)?;
         }
 
         Ok(())

@@ -5,19 +5,19 @@
 
 use std::{
     os::unix::io::AsRawFd,
-    sync::{atomic::fence, atomic::Ordering, Arc, Mutex},
+    sync::{Arc, Mutex, atomic::Ordering, atomic::fence},
     thread::{Builder, JoinHandle},
 };
 
-use vmm_sys_util::eventfd::{EventFd, EFD_NONBLOCK};
+use vmm_sys_util::eventfd::{EFD_NONBLOCK, EventFd};
 use xen_bindings::bindings::{
     IOREQ_TYPE_COPY, IOREQ_TYPE_INVALIDATE, STATE_IOREQ_INPROCESS, STATE_IOREQ_READY,
     STATE_IORESP_READY,
 };
 
 use super::{
-    device::XenDevice, epoll::XenEpoll, xdm::XenDeviceModel, xec::XenEventChannel,
-    xfm::XenForeignMemory, Error, Result,
+    Error, Result, device::XenDevice, epoll::XenEpoll, xdm::XenDeviceModel, xec::XenEventChannel,
+    xfm::XenForeignMemory,
 };
 
 #[derive(Default)]
@@ -162,10 +162,7 @@ impl XenGuest {
                             log::error!("guest {}: ioreq failed: {e}", self.fe_domid);
                             ioreq.data = 0;
 
-                            if matches!(
-                                e,
-                                Error::VhostFrontendError(_) | Error::VhostFrontendActivateError(_)
-                            ) {
+                            if matches!(e, Error::VhostUser(_)) {
                                 dev.dead_evt.write(1).ok();
                             }
                         }
