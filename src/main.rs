@@ -75,7 +75,7 @@ impl log::Log for Logger {
             record.target(),
             record.args()
         );
-        self.log_tx.send(msg).unwrap();
+        let _ = self.log_tx.send(msg);
     }
 
     fn flush(&self) {}
@@ -88,8 +88,8 @@ fn main() -> Result<()> {
     std::thread::spawn(move || {
         let mut stderr = BufWriter::new(io::stderr().lock());
         while let Ok(msg) = log_rx.recv() {
-            write!(stderr, "{}", msg).unwrap();
-            stderr.flush().unwrap();
+            let _ = write!(stderr, "{}", msg);
+            let _ = stderr.flush();
         }
     });
 

@@ -224,9 +224,11 @@ impl XenGuest {
     }
 
     pub fn exit(&self) {
-        self.exit.write(1).unwrap();
+        let _ = self.exit.write(1);
         if let Some(handle) = self.handle.lock().unwrap().take() {
-            handle.join().unwrap();
+            if handle.join().is_err() {
+                log::error!("guest {} event thread panicked", self.fe_domid);
+            }
         }
     }
 }
