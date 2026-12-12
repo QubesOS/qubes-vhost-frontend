@@ -19,8 +19,8 @@ use vmm_sys_util::eventfd::EventFd;
 use crate::interrupt::XenInterrupt;
 
 use super::{
-    clone_queue, spawn_virtio_thread, ActivateError, ActivateResult, Error, Result,
-    VhostUserHandle, VirtioDeviceType, GM,
+    spawn_virtio_thread, ActivateError, ActivateResult, Error, Result, VhostUserHandle,
+    VirtioDeviceType, GM,
 };
 use vm_memory::GuestAddressSpace;
 
@@ -234,15 +234,7 @@ impl Generic {
 
         vu.lock()
             .unwrap()
-            .setup_vhost_user(
-                &mem.memory(),
-                queues
-                    .iter()
-                    .map(|(i, q, e)| (*i, clone_queue(q), e.try_clone().unwrap()))
-                    .collect(),
-                &interrupt,
-                self.acked_features,
-            )
+            .setup_vhost_user(&mem.memory(), queues, &interrupt, self.acked_features)
             .map_err(ActivateError::VhostUserSetup)?;
 
         let kill_evt = self.kill_evt.as_ref().unwrap().try_clone().unwrap();

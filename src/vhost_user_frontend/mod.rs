@@ -14,10 +14,8 @@ pub use self::generic::*;
 pub(crate) use self::thread_helper::*;
 pub use self::vhost_user::*;
 
-use std::convert::TryFrom;
 use std::fmt;
 
-use virtio_queue::Queue;
 use vm_memory::GuestMemoryAtomic;
 use vm_memory::GuestMemoryBackend;
 use vm_memory::{bitmap::AtomicBitmap, GuestAddress};
@@ -126,11 +124,6 @@ impl VirtioDeviceType {
             _ => (0, 0),
         }
     }
-}
-
-/// Helper for cloning a Queue since Queue doesn't implement Clone.
-pub fn clone_queue(queue: &Queue) -> Queue {
-    Queue::try_from(queue.state()).unwrap()
 }
 
 /// Convert an absolute address into an address space (GuestMemory)
