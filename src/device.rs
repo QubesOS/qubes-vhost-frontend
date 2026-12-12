@@ -12,7 +12,7 @@ use std::{
     },
 };
 
-use crate::vhost_user_frontend::{Generic, VhostUserConfig, VirtioDeviceType};
+use crate::vhost_user_frontend::{VhostUserConfig, VhostUserDevice, VirtioDeviceType};
 use lazy_static::lazy_static;
 use vmm_sys_util::eventfd::{EventFd, EFD_NONBLOCK};
 use xen_bindings::bindings::{
@@ -76,7 +76,7 @@ lazy_static! {
 }
 
 pub struct XenDevice {
-    pub gdev: Mutex<Generic>,
+    pub gdev: Mutex<VhostUserDevice>,
     pub mmio: Mutex<XenMmio>,
     pub xsh: XsHandle,
     pub dev_id: u32,
@@ -153,7 +153,7 @@ impl XenDevice {
         );
 
         let dead_evt = EventFd::new(EFD_NONBLOCK).unwrap();
-        let gdev = Generic::new(vu_cfg, dead_evt.try_clone().unwrap(), device_type)
+        let gdev = VhostUserDevice::new(vu_cfg, dead_evt.try_clone().unwrap(), device_type)
             .map_err(Error::VhostFrontendError)?;
 
         let mmio = XenMmio::new(&gdev, guest.clone(), addr, DEVICE_ARGS.foreign_mapping)?;

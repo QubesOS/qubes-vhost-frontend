@@ -6,9 +6,9 @@
 use std::fs::OpenOptions;
 use std::sync::Arc;
 
-use vhost::vhost_user::message::{VhostUserProtocolFeatures, VHOST_USER_CONFIG_OFFSET};
-use crate::vhost_user_frontend::Generic;
+use crate::vhost_user_frontend::VhostUserDevice;
 use crate::vhost_user_frontend::{GuestRegion, GuestRegionCollection};
+use vhost::vhost_user::message::{VhostUserProtocolFeatures, VHOST_USER_CONFIG_OFFSET};
 use virtio_bindings::virtio_config::{VIRTIO_F_ACCESS_PLATFORM, VIRTIO_F_VERSION_1};
 use virtio_bindings::virtio_mmio::{
     VIRTIO_MMIO_CONFIG_GENERATION, VIRTIO_MMIO_DEVICE_FEATURES, VIRTIO_MMIO_DEVICE_FEATURES_SEL,
@@ -91,7 +91,7 @@ pub struct XenMmio {
 
 impl XenMmio {
     pub fn new(
-        gdev: &Generic,
+        gdev: &VhostUserDevice,
         guest: Arc<XenGuest>,
         addr: u64,
         foreign_mapping: bool,
@@ -155,7 +155,12 @@ impl XenMmio {
         Ok(mmio)
     }
 
-    fn config_read(&self, ioreq: &mut ioreq, gdev: &mut Generic, offset: u64) -> Result<()> {
+    fn config_read(
+        &self,
+        ioreq: &mut ioreq,
+        gdev: &mut VhostUserDevice,
+        offset: u64,
+    ) -> Result<()> {
         let mut data: u64 = 0;
         gdev.read_config(offset, &mut data.as_mut_slice()[0..ioreq.size as usize]);
         ioreq.data = data;
@@ -163,7 +168,12 @@ impl XenMmio {
         Ok(())
     }
 
-    fn config_write(&self, ioreq: &mut ioreq, gdev: &mut Generic, offset: u64) -> Result<()> {
+    fn config_write(
+        &self,
+        ioreq: &mut ioreq,
+        gdev: &mut VhostUserDevice,
+        offset: u64,
+    ) -> Result<()> {
         gdev.write_config(offset, &ioreq.data.to_ne_bytes()[0..ioreq.size as usize]);
         Ok(())
     }

@@ -260,8 +260,8 @@ fn run_worker(sock_fd: RawFd, kill_evt: EventFd) -> std::result::Result<(), Stri
     }
 }
 
-pub struct Generic {
-    vu: Frontend,
+pub struct VhostUserDevice {
+    fe: Frontend,
     sock_fd: RawFd,
     queue_indexes: Vec<usize>,
     acked_features: u64,
@@ -274,19 +274,19 @@ pub struct Generic {
     name: String,
 }
 
-impl Generic {
+impl VhostUserDevice {
     /// Create a new vhost-user device
     pub fn new(
         vu_cfg: VhostUserConfig,
         exit_evt: EventFd,
         device_type: VirtioDeviceType,
-    ) -> Result<Generic> {
+    ) -> Result<VhostUserDevice> {
         let num_queues = vu_cfg.num_queues;
 
         let now = Instant::now();
 
         // Retry connecting for a full minute
-        let vu = loop {
+        let fe = loop {
             match Frontend::connect(&vu_cfg.socket, num_queues as u64) {
                 Ok(vu) => break vu,
                 Err(err) => {
@@ -303,11 +303,11 @@ impl Generic {
             }
         };
 
-        let sock_fd = vu.as_raw_fd();
-        let device_features = vu.get_features().map_err(Error::VhostUserGetFeatures)?;
+        let sock_fd = fe.as_raw_fd();
+        let device_features = fe.get_features().map_err(Error::VhostUserGetFeatures)?;
 
-        Ok(Generic {
-            vu,
+        Ok(VhostUserDevice {
+            fe,
             sock_fd,
             queue_indexes: Vec::new(),
             acked_features: 0,
@@ -354,12 +354,12 @@ impl Generic {
         let avail_features = avail_features | VhostUserVirtioFeatures::PROTOCOL_FEATURES.bits();
 
         // Set vhost-user owner.
-        self.vu.set_owner().map_err(Error::VhostUserSetOwner)?;
+        self.fe.set_owner().map_err(Error::VhostUserSetOwner)?;
 
         // Get features from backend, do negotiation to get a feature collection which
         // both VMM and backend support.
         let backend_features = self
-            .vu
+            .fe
             .get_features()
             .map_err(Error::VhostUserGetFeatures)?;
         let acked_features = avail_features & backend_features;
@@ -367,13 +367,13 @@ impl Generic {
         let acked_protocol_features =
             if acked_features & VhostUserVirtioFeatures::PROTOCOL_FEATURES.bits() != 0 {
                 let backend_protocol_features = self
-                    .vu
+                    .fe
                     .get_protocol_features()
                     .map_err(Error::VhostUserGetProtocolFeatures)?;
 
                 let acked_protocol_features = avail_protocol_features & backend_protocol_features;
 
-                self.vu
+                self.fe
                     .set_protocol_features(acked_protocol_features)
                     .map_err(Error::VhostUserSetProtocolFeatures)?;
 
@@ -385,12 +385,12 @@ impl Generic {
         if avail_protocol_features.contains(VhostUserProtocolFeatures::REPLY_ACK)
             && acked_protocol_features.contains(VhostUserProtocolFeatures::REPLY_ACK)
         {
-            self.vu.set_hdr_flags(VhostUserHeaderFlag::NEED_REPLY);
+            self.fe.set_hdr_flags(VhostUserHeaderFlag::NEED_REPLY);
         }
 
         let backend_num_queues =
             if acked_protocol_features.bits() & VhostUserProtocolFeatures::MQ.bits() != 0 {
-                self.vu
+                self.fe
                     .get_queue_num()
                     .map_err(Error::VhostUserGetQueueMaxNum)? as usize
             } else {
@@ -411,7 +411,7 @@ impl Generic {
     pub fn read_config(&mut self, offset: u64, data: &mut [u8]) {
         let len = data.len();
         let config_space: Vec<u8> = vec![0u8; len];
-        let Ok((_, config_space)) = self.vu.get_config(
+        let Ok((_, config_space)) = self.fe.get_config(
             offset as u32,
             len as u32,
             VhostUserConfigFlags::WRITABLE,
@@ -427,7 +427,7 @@ impl Generic {
 
     pub fn write_config(&mut self, offset: u64, data: &[u8]) {
         let Ok(()) = self
-            .vu
+            .fe
             .set_config(offset as u32, VhostUserConfigFlags::WRITABLE, data)
         else {
             log::warn!("Could not write_config, socket's dead!");
@@ -444,7 +444,7 @@ impl Generic {
             regions.push(info);
         }
 
-        self.vu
+        self.fe
             .set_mem_table(regions.as_slice())
             .map_err(Error::VhostUserSetMemTable)?;
 
@@ -458,7 +458,7 @@ impl Generic {
         virtio_interrupt: &Arc<XenInterrupt>,
         acked_features: u64,
     ) -> Result<()> {
-        self.vu
+        self.fe
             .set_features(acked_features)
             .map_err(Error::VhostUserSetFeatures)?;
 
@@ -469,7 +469,7 @@ impl Generic {
         // how many virt queues to be handled, which backend required to know
         // at early stage.
         for (queue_index, queue, _) in queues.iter() {
-            self.vu
+            self.fe
                 .set_vring_num(*queue_index, queue.size())
                 .map_err(Error::VhostUserSetVringNum)?;
         }
@@ -506,10 +506,10 @@ impl Generic {
                 log_addr: None,
             };
 
-            self.vu
+            self.fe
                 .set_vring_addr(*queue_index, &config_data)
                 .map_err(Error::VhostUserSetVringAddr)?;
-            self.vu
+            self.fe
                 .set_vring_base(
                     *queue_index,
                     queue
@@ -520,12 +520,12 @@ impl Generic {
                 .map_err(Error::VhostUserSetVringBase)?;
 
             if let Some(eventfd) = virtio_interrupt.notifier() {
-                self.vu
+                self.fe
                     .set_vring_call(*queue_index, &eventfd)
                     .map_err(Error::VhostUserSetVringCall)?;
             }
 
-            self.vu
+            self.fe
                 .set_vring_kick(*queue_index, queue_evt)
                 .map_err(Error::VhostUserSetVringKick)?;
 
@@ -533,7 +533,7 @@ impl Generic {
         }
 
         for queue_index in self.queue_indexes.clone() {
-            self.vu
+            self.fe
                 .set_vring_enable(queue_index, true)
                 .map_err(Error::VhostUserSetVringEnable)?;
         }
@@ -596,11 +596,11 @@ impl Generic {
 
     fn reset_vhost_user(&mut self) -> Result<()> {
         for queue_index in self.queue_indexes.drain(..) {
-            self.vu
+            self.fe
                 .set_vring_enable(queue_index, false)
                 .map_err(Error::VhostUserSetVringEnable)?;
 
-            self.vu
+            self.fe
                 .get_vring_base(queue_index)
                 .map_err(Error::VhostUserGetVringBase)?;
         }
@@ -620,7 +620,7 @@ impl Generic {
     }
 }
 
-impl Drop for Generic {
+impl Drop for VhostUserDevice {
     fn drop(&mut self) {
         if let Some(kill_evt) = self.kill_evt.take() {
             if let Err(e) = kill_evt.write(1) {
