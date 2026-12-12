@@ -4,16 +4,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use clap::Parser;
-use std::{
-    collections::HashMap,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc, Mutex,
-    },
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
 };
 
-use crate::vhost_user_frontend::VhostUserDevice;
-use lazy_static::lazy_static;
+use crate::vhost_user_frontend::{VhostUserDevice, SUPPORTED_DEVICES};
 use vmm_sys_util::eventfd::{EventFd, EFD_NONBLOCK};
 use xen_bindings::bindings::{
     ioreq, xenbus_state_XenbusStateClosed, xenbus_state_XenbusStateClosing,
@@ -38,37 +34,7 @@ struct DeviceArgs {
     foreign_mapping: bool,
 }
 
-struct DeviceInfo {
-    info: &'static crate::vhost_user_frontend::DeviceInfo,
-    compatible: String,
-    index: u32,
-}
-
-impl DeviceInfo {
-    fn new(info: &'static crate::vhost_user_frontend::DeviceInfo) -> Self {
-        DeviceInfo {
-            info,
-            compatible: format!("virtio,device{}", info.id),
-            index: 0,
-        }
-    }
-
-    fn index(&mut self) -> String {
-        self.index += 1;
-        (self.index - 1).to_string()
-    }
-}
-
-lazy_static! {
-    static ref DEVICES: Mutex<HashMap<String, DeviceInfo>> = {
-        let mut map = HashMap::new();
-
-        for entry in crate::vhost_user_frontend::SUPPORTED_DEVICES.iter() {
-            let dev = DeviceInfo::new(entry);
-            map.insert(dev.compatible.clone(), dev);
-        }
-        Mutex::new(map)
-    };
+lazy_static::lazy_static! {
     static ref DEVICE_ARGS: DeviceArgs = DeviceArgs::parse();
 }
 
@@ -129,27 +95,34 @@ impl XenDevice {
         let mut xec = XenEventChannel::new()?;
         let local_evtch = xec.just_bind(guest.fe_domid, evtchn)?;
 
-        let mut devices = DEVICES.lock().unwrap();
-        let dev = devices
-            .get_mut(&compatible)
-            .ok_or(Error::XenDevNotSupported(compatible))?;
+        let Some(dev) = compatible
+            .strip_prefix("virtio,device")
+            .and_then(|s| {
+                u32::from_str_radix(s, 10)
+                    .inspect_err(|e| log::error!("Could not parse compatible '{compatible}': {e}"))
+                    .ok()
+            })
+            .and_then(|devid| SUPPORTED_DEVICES.iter().find(|dev| dev.id == devid))
+        else {
+            return Err(Error::XenDevNotSupported(compatible));
+        };
 
-        let socket = DEVICE_ARGS.socket_path.to_owned() + dev.info.name + ".sock" + &dev.index();
+        let socket = DEVICE_ARGS.socket_path.to_owned() + dev.name + ".sock";
 
         log::info!(
             "Connecting to {} device backend over {} socket..",
-            dev.info.name,
+            dev.name,
             socket
         );
 
         let dead_evt = EventFd::new(EFD_NONBLOCK).unwrap();
         let gdev = VhostUserDevice::new(
             &socket,
-            dev.info.num_queues,
-            dev.info.queue_size,
+            dev.num_queues,
+            dev.queue_size,
             dead_evt.try_clone().unwrap(),
-            dev.info.id,
-            dev.info.name,
+            dev.id,
+            dev.name,
         )
         .map_err(Error::VhostFrontendError)?;
 
