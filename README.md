@@ -46,7 +46,7 @@ xenstore-chmod -r /local/domain/$D/device/$TY/$DEV w$D
 
 xenstore-write /local/domain/0/backend/$TY/$D/$DEV/frontend /local/domain/$D/device/$TY/$DEV
 xenstore-write /local/domain/0/backend/$TY/$D/$DEV/frontend-id $D
-xenstore-write /local/domain/0/backend/$TY/$D/$DEV/type virtio,device$DEV
+xenstore-write /local/domain/0/backend/$TY/$D/$DEV/type $DEV
 xenstore-write /local/domain/0/backend/$TY/$D/$DEV/base 0x207000000
 xenstore-write /local/domain/0/backend/$TY/$D/$DEV/size $SIZE
 xenstore-chmod -r /local/domain/0/backend/$TY/$D/$DEV r$D

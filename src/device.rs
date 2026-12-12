@@ -41,13 +41,13 @@ impl XenDevice {
         let mut xsh = XsHandle::new()?;
         let (be, fe) = xsh.connect_dom(dev_id, guest.fe_domid)?;
 
-        let compatible = xsh.read_str(&be, "type")?;
+        let type_id = xsh.read_int(&be, "type")?;
         let addr = xsh.read_int64(&be, "base")?;
 
         // Ask the guest to set up its resources
         xsh.write_int(&be, "state", xenbus_state_XenbusStateInitWait)?;
 
-        match Self::setup(xsh, be.clone(), fe, guest, dev_id, compatible, addr) {
+        match Self::setup(xsh, be.clone(), fe, guest, dev_id, type_id, addr) {
             Ok(dev) => Ok(dev),
             Err(e) => {
                 if let Ok(xsh) = XsHandle::new() {
@@ -65,7 +65,7 @@ impl XenDevice {
         fe: String,
         guest: Arc<XenGuest>,
         dev_id: u32,
-        compatible: String,
+        type_id: u32,
         addr: u64,
     ) -> Result<Arc<Self>> {
         // Wait for the guest to finish setting them up
@@ -79,16 +79,8 @@ impl XenDevice {
         let mut xec = XenEventChannel::new()?;
         let local_evtch = xec.just_bind(guest.fe_domid, evtchn)?;
 
-        let Some(dev) = compatible
-            .strip_prefix("virtio,device")
-            .and_then(|s| {
-                u32::from_str_radix(s, 10)
-                    .inspect_err(|e| log::error!("Could not parse compatible '{compatible}': {e}"))
-                    .ok()
-            })
-            .and_then(|devid| SUPPORTED_DEVICES.iter().find(|dev| dev.id == devid))
-        else {
-            return Err(Error::XenDevNotSupported(compatible));
+        let Some(dev) = SUPPORTED_DEVICES.iter().find(|dev| dev.id == type_id) else {
+            return Err(Error::XenDevNotSupported(type_id));
         };
 
         let socket = format!("/tmp/owo/{}.sock", dev.name);

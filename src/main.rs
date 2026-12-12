@@ -44,7 +44,7 @@ pub enum Error {
     #[error("Invalid MMIO direction {0:}")]
     InvalidMmioDir(u8),
     #[error("Device not supported: {0:}")]
-    XenDevNotSupported(String),
+    XenDevNotSupported(u32),
     #[error(transparent)]
     Io(#[from] io::Error),
     #[error(transparent)]
