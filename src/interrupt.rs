@@ -28,7 +28,7 @@ impl XenInterrupt {
         xen_int
     }
 
-    pub fn notifier(&self) -> Option<EventFd> {
-        Some(self.call.try_clone().unwrap())
+    pub fn notifier(&self) -> EventFd {
+        self.call.try_clone().unwrap()
     }
 }

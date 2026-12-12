@@ -66,9 +66,9 @@ pub struct XenGuest {
     epoll: Arc<XenEpoll>,
 }
 
-// SAFETY: Safe as the fields are protected with Mutex.
+// SAFETY: `XenForeignMemory` holds a raw pointer; access to it is
+// serialized by the surrounding `Mutex` in `XenGuest`.
 unsafe impl Send for XenGuest {}
-// SAFETY: Safe as the fields are protected with Mutex.
 unsafe impl Sync for XenGuest {}
 
 impl XenGuest {

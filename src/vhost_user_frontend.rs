@@ -408,11 +408,9 @@ impl VhostUserDevice {
                 )
                 .map_err(Error::Vhost)?;
 
-            if let Some(eventfd) = virtio_interrupt.notifier() {
-                self.fe
-                    .set_vring_call(*queue_index, &eventfd)
-                    .map_err(Error::Vhost)?;
-            }
+            self.fe
+                .set_vring_call(*queue_index, &virtio_interrupt.notifier())
+                .map_err(Error::Vhost)?;
 
             self.fe
                 .set_vring_kick(*queue_index, queue_evt)

@@ -5,7 +5,7 @@
 
 use std::str;
 
-use xen_bindings::bindings::{xs_watch_type, xs_watch_type_XS_WATCH_PATH};
+use xen_bindings::bindings::xs_watch_type_XS_WATCH_PATH;
 use xen_store::XenStoreHandle;
 
 use super::{BACKEND_PATH, Error, Result, epoll::XenEpoll};
@@ -95,20 +95,12 @@ impl XsHandle {
                 return Err(Error::XBStateTimeout);
             }
 
-            self.read_path()?;
+            self.handle.read_watch(xs_watch_type_XS_WATCH_PATH)?;
         }
     }
 
     pub fn create_watch(&mut self, path: String, token: String) -> Result<()> {
         Ok(self.handle.create_watch(path.as_str(), token.as_str())?)
-    }
-
-    pub fn read_watch(&self, index: xs_watch_type) -> Result<String> {
-        Ok(self.handle.read_watch(index)?)
-    }
-
-    pub fn read_path(&self) -> Result<String> {
-        self.read_watch(xs_watch_type_XS_WATCH_PATH)
     }
 
     pub fn connect_dom(&mut self, dev_id: u32, fe_domid: u16) -> Result<(String, String)> {
@@ -130,7 +122,7 @@ impl XsHandle {
         loop {
             self.epoll.as_ref().unwrap().wait()?;
 
-            let path = self.read_path()?;
+            let path = self.handle.read_watch(xs_watch_type_XS_WATCH_PATH)?;
             let list: Vec<&str> = path.split('/').collect();
 
             // Only parse events where path matches "BACKEND_PATH/<Guest Num>/<Device Num>"

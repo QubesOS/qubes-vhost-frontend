@@ -287,9 +287,9 @@ impl XenMmio {
             .open(path)
             .unwrap();
 
-        let range = MmapRange::new(size, Some(FileOffset::new(file, 0)), addr, flags, data); // does nothing
-        let mapping = MmapRegion::from_range(range).unwrap(); // does ioctl_gntdev_map_grant_ref if !contains(NO_ADVANCE_MAP)
-        let region = GuestRegion::new(mapping, addr).unwrap(); // does nothing
+        let range = MmapRange::new(size, Some(FileOffset::new(file, 0)), addr, flags, data);
+        let mapping = MmapRegion::from_range(range).unwrap();
+        let region = GuestRegion::new(mapping, addr).unwrap();
 
         self.regions.push(region);
 

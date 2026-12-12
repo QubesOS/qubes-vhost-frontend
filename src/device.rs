@@ -30,7 +30,7 @@ pub struct XenDevice {
     pub addr: u64,
     pub guest: Arc<XenGuest>,
     pub dead_evt: EventFd,
-    interrupt: Mutex<Option<Arc<XenInterrupt>>>,
+    interrupt: Arc<XenInterrupt>,
     be: String,
     fe: String,
     exited: AtomicBool,
@@ -121,7 +121,7 @@ impl XenDevice {
             addr,
             guest,
             dead_evt,
-            interrupt: Mutex::new(Some(interrupt)),
+            interrupt,
             be,
             fe,
             exited: AtomicBool::new(false),
@@ -130,7 +130,7 @@ impl XenDevice {
     }
 
     pub fn interrupt(&self) -> Arc<XenInterrupt> {
-        self.interrupt.lock().unwrap().as_ref().unwrap().clone()
+        self.interrupt.clone()
     }
 
     pub fn setup_ioreq(&self) -> Result<()> {
