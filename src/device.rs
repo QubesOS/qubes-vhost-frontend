@@ -29,9 +29,6 @@ struct DeviceArgs {
     /// Location of vhost-user Unix domain socket.
     #[clap(short, long)]
     socket_path: String,
-    /// Memory mapping, foreign or grant.
-    #[clap(short, long)]
-    foreign_mapping: bool,
 }
 
 lazy_static::lazy_static! {
@@ -126,7 +123,7 @@ impl XenDevice {
         )
         .map_err(Error::VhostFrontendError)?;
 
-        let mmio = XenMmio::new(&gdev, guest.clone(), addr, DEVICE_ARGS.foreign_mapping)?;
+        let mmio = XenMmio::new(&gdev, guest.clone(), addr)?;
 
         let interrupt = XenInterrupt::new(&mut xec, local_evtch);
 

@@ -36,7 +36,6 @@ use super::{device::XenDevice, guest::XenGuest, Error, Result};
 use xen_bindings::bindings::{ioreq, IOREQ_READ, IOREQ_WRITE, XC_PAGE_SHIFT, XC_PAGE_SIZE};
 use xen_ioctls::xc_domain_info;
 
-const GUEST_RAM0_BASE: u64 = 0x40000000; // 3GB of low RAM @ 1GB
 const XEN_GRANT_ADDR_OFF: u64 = 1 << 63;
 
 fn get_dom_size(domid: u16) -> Result<usize> {
@@ -85,17 +84,11 @@ pub struct XenMmio {
     queues: Vec<(usize, Queue, EventFd)>,
     vq: Vec<VirtQueue>,
     regions: Vec<GuestRegion>,
-    foreign_mapping: bool,
     guest_size: usize,
 }
 
 impl XenMmio {
-    pub fn new(
-        gdev: &VhostUserDevice,
-        guest: Arc<XenGuest>,
-        addr: u64,
-        foreign_mapping: bool,
-    ) -> Result<Self> {
+    pub fn new(gdev: &VhostUserDevice, guest: Arc<XenGuest>, addr: u64) -> Result<Self> {
         let sizes = gdev.queue_max_sizes();
         let guest_size = get_dom_size(guest.fe_domid)?;
 
@@ -114,7 +107,6 @@ impl XenMmio {
             queues: Vec::with_capacity(sizes.len()),
             vq: Vec::new(),
             regions: Vec::new(),
-            foreign_mapping,
             guest_size,
         };
 
@@ -144,12 +136,6 @@ impl XenMmio {
                 used_hi: 0,
                 kick,
             });
-        }
-
-        // Foreign memory must be mapped in advance as it takes considerable amount of time to do
-        // it, and doing it later times out the guest kernel.
-        if foreign_mapping {
-            mmio.map_foreign_region(guest.fe_domid)?;
         }
 
         Ok(mmio)
@@ -197,11 +183,7 @@ impl XenMmio {
 
                 let mut features = gdev.device_features();
                 features |= 1 << VIRTIO_F_VERSION_1;
-                if self.foreign_mapping {
-                    features &= !(1 << VIRTIO_F_ACCESS_PLATFORM);
-                } else {
-                    features |= 1 << VIRTIO_F_ACCESS_PLATFORM;
-                }
+                features |= 1 << VIRTIO_F_ACCESS_PLATFORM;
 
                 (features >> (32 * self.device_features_sel)) as u32
             }
@@ -318,16 +300,6 @@ impl XenMmio {
         Ok(())
     }
 
-    fn map_foreign_region(&mut self, domid: u16) -> Result<()> {
-        self.map_region(
-            GuestAddress(GUEST_RAM0_BASE),
-            self.guest_size,
-            "/dev/xen/privcmd",
-            MmapXenFlags::FOREIGN.bits(),
-            domid as u32,
-        )
-    }
-
     // Maps entire guest address space in one region.
     //
     // The address received here is special as the kernel ORs the address with 0x8000000000000000
@@ -424,9 +396,7 @@ impl XenMmio {
 
         vq.ready = 1;
 
-        if !self.foreign_mapping {
-            self.map_grant_queue_regions(&queue, vq_size as usize, domid)?;
-        }
+        self.map_grant_queue_regions(&queue, vq_size as usize, domid)?;
 
         self.queues.push((self.queue_sel as usize, queue, kick));
 
@@ -445,9 +415,7 @@ impl XenMmio {
 
     fn activate_device(&mut self, dev: &XenDevice, domid: u16) -> Result<()> {
         // Map rest of the memory, now that all the queues are mapped.
-        if !self.foreign_mapping {
-            self.map_grant_remaining_regions(domid)?;
-        }
+        self.map_grant_remaining_regions(domid)?;
 
         let res = dev
             .gdev
