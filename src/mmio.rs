@@ -8,12 +8,12 @@ use std::sync::Arc;
 
 use crate::vhost_user_frontend::VhostUserDevice;
 use crate::vhost_user_frontend::{GuestRegion, GuestRegionCollection};
-use vhost::vhost_user::message::{VhostUserProtocolFeatures, VHOST_USER_CONFIG_OFFSET};
+use vhost::vhost_user::message::{VHOST_USER_CONFIG_OFFSET, VhostUserProtocolFeatures};
 use virtio_bindings::virtio_config::{VIRTIO_F_ACCESS_PLATFORM, VIRTIO_F_VERSION_1};
 use virtio_bindings::virtio_mmio::{
     VIRTIO_MMIO_CONFIG_GENERATION, VIRTIO_MMIO_DEVICE_FEATURES, VIRTIO_MMIO_DEVICE_FEATURES_SEL,
     VIRTIO_MMIO_DEVICE_ID, VIRTIO_MMIO_DRIVER_FEATURES, VIRTIO_MMIO_DRIVER_FEATURES_SEL,
-    VIRTIO_MMIO_INTERRUPT_ACK, VIRTIO_MMIO_INTERRUPT_STATUS, VIRTIO_MMIO_INT_VRING,
+    VIRTIO_MMIO_INT_VRING, VIRTIO_MMIO_INTERRUPT_ACK, VIRTIO_MMIO_INTERRUPT_STATUS,
     VIRTIO_MMIO_MAGIC_VALUE, VIRTIO_MMIO_QUEUE_AVAIL_HIGH, VIRTIO_MMIO_QUEUE_AVAIL_LOW,
     VIRTIO_MMIO_QUEUE_DESC_HIGH, VIRTIO_MMIO_QUEUE_DESC_LOW, VIRTIO_MMIO_QUEUE_NOTIFY,
     VIRTIO_MMIO_QUEUE_NUM, VIRTIO_MMIO_QUEUE_NUM_MAX, VIRTIO_MMIO_QUEUE_READY,
@@ -25,15 +25,15 @@ use virtio_bindings::virtio_mmio::{
 use virtio_bindings::virtio_ring::{__virtio16, vring_avail, vring_used, vring_used_elem};
 use virtio_queue::desc::RawDescriptor;
 use virtio_queue::{Queue, QueueT};
-use vm_memory::{
-    guest_memory::FileOffset, GuestAddress, GuestMemoryRegion, MmapRange, MmapRegion, MmapXenFlags,
-};
 use vm_memory::{ByteValued, GuestMemoryAtomic};
+use vm_memory::{
+    GuestAddress, GuestMemoryRegion, MmapRange, MmapRegion, MmapXenFlags, guest_memory::FileOffset,
+};
 
-use vmm_sys_util::eventfd::{EventFd, EFD_NONBLOCK};
+use vmm_sys_util::eventfd::{EFD_NONBLOCK, EventFd};
 
-use super::{device::XenDevice, guest::XenGuest, Error, Result};
-use xen_bindings::bindings::{ioreq, IOREQ_READ, IOREQ_WRITE, XC_PAGE_SHIFT, XC_PAGE_SIZE};
+use super::{Error, Result, device::XenDevice, guest::XenGuest};
+use xen_bindings::bindings::{IOREQ_READ, IOREQ_WRITE, XC_PAGE_SHIFT, XC_PAGE_SIZE, ioreq};
 use xen_ioctls::xc_domain_info;
 
 const XEN_GRANT_ADDR_OFF: u64 = 1 << 63;
@@ -382,7 +382,7 @@ impl XenMmio {
         let used = ((vq.used_hi as u64) << 32) | vq.used_lo as u64;
 
         if desc == 0 || avail == 0 || used == 0 {
-            panic!();
+            return Err(Error::UnexpectedVqInitState { desc, avail, used });
         }
 
         let mut queue = Queue::new(vq_size as u16).unwrap();

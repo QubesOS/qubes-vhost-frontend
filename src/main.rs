@@ -73,6 +73,8 @@ pub enum Error {
     XBStateTimeout,
     #[error("Failed to kick backend: {0:?}")]
     EventFdWriteFailed(io::Error),
+    #[error("Expected virtqueue state to be zero, but got: desc:{desc} avail:{avail} used:{used}")]
+    UnexpectedVqInitState { desc: u64, avail: u64, used: u64 },
 }
 
 struct Logger {
