@@ -85,7 +85,18 @@ pub struct XenMmio {
     vq: Vec<VirtQueue>,
     regions: Vec<GuestRegion>,
     guest_size: usize,
+    pool_base_lo: u32,
+    pool_base_hi: u32,
+    pool_len_lo: u32,
+    pool_len_hi: u32,
+    pool_registered: bool,
 }
+
+const VIRTIO_MMIO_POOL_BASE_LOW: u32 = 0x0d0;
+const VIRTIO_MMIO_POOL_BASE_HIGH: u32 = 0x0d4;
+const VIRTIO_MMIO_POOL_LEN_LOW: u32 = 0x0d8;
+const VIRTIO_MMIO_POOL_LEN_HIGH: u32 = 0x0dc;
+const VIRTIO_F_QUBES_PAYLOAD_POOL: u64 = 62; // Not upstream
 
 impl XenMmio {
     pub fn new(gdev: &VhostUserDevice, guest: Arc<XenGuest>, addr: u64) -> Result<Self> {
@@ -108,6 +119,11 @@ impl XenMmio {
             vq: Vec::new(),
             regions: Vec::new(),
             guest_size,
+            pool_base_lo: 0,
+            pool_base_hi: 0,
+            pool_len_lo: 0,
+            pool_len_hi: 0,
+            pool_registered: false,
         };
 
         let xfm = guest.xfm.lock().unwrap();
@@ -189,6 +205,7 @@ impl XenMmio {
                 let mut features = gdev.device_features();
                 features |= 1 << VIRTIO_F_VERSION_1;
                 features |= 1 << VIRTIO_F_ACCESS_PLATFORM;
+                features |= 1 << VIRTIO_F_QUBES_PAYLOAD_POOL; // Not upstream
 
                 (features >> (32 * self.device_features_sel)) as u32
             }
@@ -207,6 +224,10 @@ impl XenMmio {
             VIRTIO_MMIO_SHM_LEN_LOW => !0,
             VIRTIO_MMIO_SHM_BASE_HIGH => !0,
             VIRTIO_MMIO_SHM_BASE_LOW => !0,
+            VIRTIO_MMIO_POOL_BASE_LOW => self.pool_base_lo,
+            VIRTIO_MMIO_POOL_BASE_HIGH => self.pool_base_hi,
+            VIRTIO_MMIO_POOL_LEN_LOW => self.pool_len_lo,
+            VIRTIO_MMIO_POOL_LEN_HIGH => self.pool_len_hi,
 
             _ => return Err(Error::InvalidMmioAddr("read", offset)),
         } as u64;
@@ -284,6 +305,10 @@ impl XenMmio {
                 log::warn!("unexpected VIRTIO_MMIO_QUEUE_NOTIFY"); // Something's wrong if we reached here
             }
             VIRTIO_MMIO_SHM_SEL => {}
+            VIRTIO_MMIO_POOL_BASE_LOW => self.pool_base_lo = ioreq.data as u32,
+            VIRTIO_MMIO_POOL_BASE_HIGH => self.pool_base_hi = ioreq.data as u32,
+            VIRTIO_MMIO_POOL_LEN_LOW => self.pool_len_lo = ioreq.data as u32,
+            VIRTIO_MMIO_POOL_LEN_HIGH => self.pool_len_hi = ioreq.data as u32,
 
             _ => return Err(Error::InvalidMmioAddr("write", offset)),
         }
@@ -425,6 +450,15 @@ impl XenMmio {
         vq.ready = 1;
 
         self.map_grant_queue_regions(&queue, vq_size as usize, domid)?;
+
+        if self.queue_sel == 0 && !self.pool_registered {
+            let base = ((self.pool_base_hi as u64) << 32) | self.pool_base_lo as u64;
+            let len = ((self.pool_len_hi as u64) << 32) | self.pool_len_lo as u64;
+            if base != 0 && len != 0 {
+                self.map_grant_region(base, len as usize, domid, 0)?;
+                self.pool_registered = true;
+            }
+        }
 
         self.queues.push((self.queue_sel as usize, queue, kick));
 
