@@ -127,18 +127,24 @@ impl XenMmio {
         };
 
         let xfm = guest.xfm.lock().unwrap();
-        let ioreq = xfm.ioreq(0).unwrap();
+        let ioreq = xfm.ioreq(0)?;
         let xec = guest.xec.lock().unwrap();
+        let xdm = guest.xdm.lock().unwrap();
 
         for (index, size) in sizes.iter().enumerate() {
-            let kick = EventFd::new(EFD_NONBLOCK).unwrap();
+            let kick = EventFd::new(EFD_NONBLOCK)?;
 
-            guest
-                .xdm
-                .lock()
-                .unwrap()
-                .set_ioeventfd(&kick, ioreq, xec.ports(), addr, index as u32, true)
-                .unwrap();
+            if let Err(e) = xdm.set_ioeventfd(&kick, ioreq, xec.ports(), addr, index as u32, true) {
+                // Roll back already-registered queues.
+                for (done, vq) in mmio.vq.iter().enumerate() {
+                    if let Err(e) =
+                        xdm.set_ioeventfd(&vq.kick, ioreq, xec.ports(), addr, done as u32, false)
+                    {
+                        log::error!("failed to roll back ioeventfd {done}: {e}");
+                    }
+                }
+                return Err(e);
+            }
 
             mmio.vq.push(VirtQueue {
                 ready: 0,
@@ -155,6 +161,31 @@ impl XenMmio {
         }
 
         Ok(mmio)
+    }
+
+    pub fn clone_kicks(&self) -> Vec<EventFd> {
+        self.vq
+            .iter()
+            .map(|vq| vq.kick.try_clone().expect("clone kick eventfd"))
+            .collect()
+    }
+
+    // Caller must not hold the mmio lock (lock order: xec -> xfm -> mmio).
+    pub fn clear_ioeventfds(guest: &XenGuest, addr: u64, kicks: &[EventFd]) -> Result<()> {
+        if kicks.is_empty() {
+            return Ok(());
+        }
+
+        let xfm = guest.xfm.lock().unwrap();
+        let ioreq = xfm.ioreq(0)?;
+        let xec = guest.xec.lock().unwrap();
+        let xdm = guest.xdm.lock().unwrap();
+
+        for (index, kick) in kicks.iter().enumerate() {
+            xdm.set_ioeventfd(kick, ioreq, xec.ports(), addr, index as u32, false)?;
+        }
+
+        Ok(())
     }
 
     fn config_read(

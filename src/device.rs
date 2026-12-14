@@ -144,8 +144,21 @@ impl XenDevice {
         Ok(())
     }
 
+    fn clear_ioeventfds(&self) {
+        // Clone kicks under mmio lock, then drop it before locking xfm/xec/xdm.
+        let kicks = self.mmio.lock().unwrap().clone_kicks();
+        if let Err(e) = XenMmio::clear_ioeventfds(&self.guest, self.addr, &kicks) {
+            log::error!(
+                "failed to clear ioeventfds for device {} / {}: {e}",
+                self.guest.fe_domid,
+                self.dev_id
+            );
+        }
+    }
+
     pub fn destroy_ioreq(&self) -> Result<()> {
         self.guest.mapped.lock().unwrap().remove(&self.addr);
+        self.clear_ioeventfds();
         self.guest
             .xdm
             .lock()
@@ -157,8 +170,9 @@ impl XenDevice {
     }
 
     pub fn close(&self) {
-        // Fast path: the guest is still tearing down and will read the
-        // range; keep it mapped so the zero-fill answers apply.
+        // Fast path: keep range mapped for the tearing-down guest;
+        // still deassign (kernel matches on pointer value only).
+        self.clear_ioeventfds();
         self.xsh
             .write_int(&self.be, "state", xenbus_state_XenbusStateClosed)
             .ok();
