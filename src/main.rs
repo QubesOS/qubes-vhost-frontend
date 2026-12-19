@@ -25,7 +25,7 @@ use frontend::XenFrontend;
 use log::error;
 use xs::XsHandle;
 
-pub const BACKEND_PATH: &str = "backend/virtio-mmio";
+pub const BACKEND_PATH: &str = "backend/virtio_mmio";
 
 /// Result for xen-vhost-frontend operations
 pub type Result<T> = std::result::Result<T, Error>;

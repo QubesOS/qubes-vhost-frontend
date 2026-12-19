@@ -39,7 +39,7 @@ The following script can be used to provision a device without toolstack support
 D=$1 # domain passed as argument
 DEV=16 # gpu
 SIZE=4K
-TY=virtio-mmio
+TY=virtio_mmio
 
 xenstore-write /local/domain/$D/device/$TY/$DEV/state 0
 xenstore-chmod -r /local/domain/$D/device/$TY/$DEV w$D
