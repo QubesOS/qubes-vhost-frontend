@@ -31,6 +31,7 @@ pub struct XenDevice {
     pub guest: Arc<XenGuest>,
     pub dead_evt: EventFd,
     interrupt: Arc<XenInterrupt>,
+    _xec: XenEventChannel, // Store to avoid tearing channel down
     be: String,
     fe: String,
     exited: AtomicBool,
@@ -114,6 +115,7 @@ impl XenDevice {
             guest,
             dead_evt,
             interrupt,
+            _xec: xec,
             be,
             fe,
             exited: AtomicBool::new(false),
