@@ -43,12 +43,11 @@ impl XenDevice {
         let (be, fe) = xsh.connect_dom(dev_id, guest.fe_domid)?;
 
         let type_id = xsh.read_int(&be, "type")?;
-        let addr = xsh.read_int64(&be, "base")?;
 
         // Ask the guest to set up its resources
         xsh.write_int(&be, "state", xenbus_state_XenbusStateInitWait)?;
 
-        match Self::setup(xsh, be.clone(), fe, guest, dev_id, type_id, addr) {
+        match Self::setup(xsh, be.clone(), fe, guest, dev_id, type_id) {
             Ok(dev) => Ok(dev),
             Err(e) => {
                 if let Ok(xsh) = XsHandle::new() {
@@ -67,7 +66,6 @@ impl XenDevice {
         guest: Arc<XenGuest>,
         dev_id: u32,
         type_id: u32,
-        addr: u64,
     ) -> Result<Arc<Self>> {
         // Wait for the guest to finish setting them up
         let state = xsh.wait_state(&fe, 1 << xenbus_state_XenbusStateInitialised)?;
@@ -75,6 +73,7 @@ impl XenDevice {
             return Err(Error::XBInvalidState);
         }
 
+        let addr = xsh.read_int64(&fe, "base")?;
         let evtchn = xsh.read_int(&fe, "event-channel")? as u32;
 
         let mut xec = XenEventChannel::new()?;
