@@ -1,0 +1,16 @@
+[Unit]
+Description=Qubes vhost-user frontend
+After=xen-init-dom0.service xenstored.service
+Before=systemd-user-sessions.service
+
+[Service]
+Type=notify
+ExecStart=/usr/bin/qubes-vhost-frontend
+Restart=on-failure
+RestartSec=1s
+RuntimeDirectory=qubes-virtio
+RuntimeDirectoryPreserve=yes
+# TODO: some confinement here? likely mostly inside of the daemon
+
+[Install]
+WantedBy=multi-user.target
