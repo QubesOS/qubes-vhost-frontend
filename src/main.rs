@@ -97,6 +97,16 @@ fn main() -> Result<()> {
     let mut xsh = XsHandle::new_with_epoll()?;
     xsh.create_watch(BACKEND_PATH.to_string(), BACKEND_PATH.to_string())?;
 
+    if let Ok(notify_socket) = std::env::var("NOTIFY_SOCKET") {
+        let sock = std::os::unix::net::UnixDatagram::unbound()?;
+        sock.connect(if let Some(s) = notify_socket.strip_prefix('@') {
+            format!("\0{s}")
+        } else {
+            notify_socket
+        })?;
+        sock.send(b"READY=1")?;
+    }
+
     loop {
         let (fe_domid, dev_id, new) = xsh.wait_for_device()?;
 
