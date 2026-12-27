@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use std::sync::{
-    Arc, Mutex,
+    Arc, LazyLock, Mutex,
     atomic::{AtomicBool, Ordering},
 };
 
@@ -84,7 +84,12 @@ impl XenDevice {
             return Err(Error::XenDevNotSupported(type_id));
         };
 
-        let socket = format!("/tmp/owo/{}.sock", dev.name);
+        const RUNTIME_DIR: LazyLock<String> = LazyLock::new(|| {
+            std::env::var("RUNTIME_DIRECTORY")
+                .map(|x| x.trim_end_matches('/').to_owned())
+                .unwrap_or_else(|_| "/run/qubes-virtio".to_owned())
+        });
+        let socket = format!("{}/{}/{}.sock", *RUNTIME_DIR, guest.fe_domid, dev.name);
 
         log::info!(
             "Connecting to {} device backend over {} socket..",
