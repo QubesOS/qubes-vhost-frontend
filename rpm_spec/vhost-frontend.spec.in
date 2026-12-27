@@ -1,0 +1,57 @@
+Name:           qubes-vhost-frontend
+Version:        @VERSION@
+Release:        @REL@%{?dist}
+Summary:        Qubes vhost-user frontend daemon for Xen
+
+Group:          Qubes
+Vendor:         Invisible Things Lab
+License:        Apache-2.0 AND BSD-3-Clause
+URL:            http://www.qubes-os.org
+
+BuildRequires:  cargo
+BuildRequires:  gcc
+BuildRequires:  rust >= 1.89
+BuildRequires:  systemd-rpm-macros
+%{?systemd_requires}
+
+Source0:        %{name}-%{version}.tar.gz
+ExclusiveArch:  x86_64
+
+%description
+Daemon connecting vhost-user device backends to Xen guests as virtio-mmio
+devices.
+
+%prep
+%autosetup
+cat vendor.toml >> .cargo/config.toml
+
+%build
+export RUSTFLAGS="%{build_rustflags}"
+cargo build --offline --locked --release
+
+%install
+install -D -m 0755 target/release/qubes-vhost-frontend %{buildroot}%{_bindir}/qubes-vhost-frontend
+install -D -m 0644 qubes-vhost-frontend.service %{buildroot}%{_unitdir}/qubes-vhost-frontend.service
+install -D -m 0644 70-qubes-virtio.preset %{buildroot}%{_presetdir}/70-qubes-virtio.preset
+
+%check
+export RUSTFLAGS="%{build_rustflags}"
+cargo test --offline --locked --release
+
+%files
+%doc README.md
+%{_bindir}/qubes-vhost-frontend
+%{_unitdir}/qubes-vhost-frontend.service
+%{_presetdir}/70-qubes-virtio.preset
+
+%post
+%systemd_post qubes-vhost-frontend.service
+
+%preun
+%systemd_preun qubes-vhost-frontend.service
+
+%postun
+%systemd_postun qubes-vhost-frontend.service
+
+%changelog
+@CHANGELOG@
