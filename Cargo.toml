@@ -1,6 +1,6 @@
 [package]
 name = "qubes-vhost-frontend"
-version = "0.0.0"
+version = "0.1.0"
 authors = ["Val Packett <val@invisiblethingslab.com>", "Viresh Kumar <viresh.kumar@linaro.org>"]
 keywords = ["xen", "vhost-user", "virtio"]
 categories = ["virtualization"]
